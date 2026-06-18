@@ -1,0 +1,429 @@
+"""
+Transfer Learning Trainer for WGAN-GP
+
+Manages the complete TL workflow:
+1. Source pretraining
+2. Target finetuning (loading pretrained weights)
+3. Generation and evaluation
+"""
+
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).parent.parent.parent))
+
+import numpy as np
+import random
+import tensorflow as tf
+import pandas as pd
+import joblib
+import os
+from src.environments import WGANSimulator
+import config as cfg
+
+
+class TLTrainer:
+    """Manages transfer learning workflow for WGAN-GP simulator."""
+    
+    def __init__(self, seed=42):
+        """Initialize trainer with random seed for reproducibility."""
+        # Process-level seeding
+        try:
+            import os
+            os.environ.setdefault('PYTHONHASHSEED', str(seed))
+        except Exception:
+            pass
+
+        random.seed(seed)
+        np.random.seed(seed)
+        try:
+            tf.random.set_seed(seed)
+        except Exception:
+            pass
+
+        # Prefer single-threaded execution for more deterministic behaviour
+        try:
+            tf.config.threading.set_inter_op_parallelism_threads(1)
+            tf.config.threading.set_intra_op_parallelism_threads(1)
+        except Exception:
+            pass
+
+        # Numpy Generator for components that use it
+        self.rng = np.random.default_rng(seed)
+        self.simulator = None
+        
+    def pretrain_source(self, source_data, artifact_dir, run_name, n_iterations=15000):
+        """
+        Pretrain WGAN on source domain data.
+        
+        Args:
+            source_data: Price data for source domain (e.g., AAPL)
+            artifact_dir: Directory to save artifacts
+            run_name: Name for this pretraining run
+            n_iterations: Number of training iterations
+            
+        Returns:
+            Path to saved artifacts directory
+        """
+        print(f"\n{'='*60}")
+        print(f"SOURCE PRETRAINING: {run_name}")
+        print(f"{'='*60}")
+        print(f"Data points: {len(source_data)}")
+        print(f"Iterations: {n_iterations}")
+        print(f"Artifact dir: {artifact_dir}")
+        print(f"\nActive Config:")
+        print(f"  WGAN_WINDOW_SIZE: {cfg.WGAN_WINDOW_SIZE}")
+        print(f"  HORIZON: {cfg.HORIZON}")
+        print(f"  WGAN_BATCH_SIZE: {cfg.WGAN_BATCH_SIZE}")
+        print(f"  WGAN_N_ITERATIONS: {n_iterations}")
+        print(f"  WGAN_GENERATOR_LR: {cfg.WGAN_GENERATOR_LR}")
+        print(f"  WGAN_CRITIC_LR: {cfg.WGAN_CRITIC_LR}\n")
+        
+        # Create simulator with artifact saving enabled
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name
+        )
+        
+        # Temporarily override iteration count for pretraining
+        original_iters = cfg.WGAN_N_ITERATIONS
+        cfg.WGAN_N_ITERATIONS = n_iterations
+        
+        # Train and save artifacts
+        self.simulator.train(source_data)
+        
+        # Restore original config
+        cfg.WGAN_N_ITERATIONS = original_iters
+        
+        print(f"\n✓ Source pretraining complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+        
+        return artifact_dir
+    
+    def finetune_target(self, source_artifact_dir, source_run_name, 
+                       target_data, artifact_dir, run_name, n_iterations=7500):
+        """
+        Finetune pretrained WGAN on target domain data.
+        
+        Args:
+            source_artifact_dir: Directory containing source pretrained artifacts
+            source_run_name: Name of source pretraining run
+            target_data: Price data for target domain (e.g., META)
+            artifact_dir: Directory to save finetuned artifacts
+            run_name: Name for this finetuning run
+            n_iterations: Number of finetuning iterations
+            
+        Returns:
+            Path to saved artifacts directory
+        """
+        print(f"\n{'='*60}")
+        print(f"TARGET FINETUNING: {run_name}")
+        print(f"{'='*60}")
+        print(f"Loading source: {source_run_name}")
+        print(f"Data points: {len(target_data)}")
+        print(f"Iterations: {n_iterations}")
+        print(f"Artifact dir: {artifact_dir}")
+        print(f"\nActive Config:")
+        print(f"  WGAN_WINDOW_SIZE: {cfg.WGAN_WINDOW_SIZE}")
+        print(f"  HORIZON: {cfg.HORIZON}")
+        print(f"  WGAN_BATCH_SIZE: {cfg.WGAN_BATCH_SIZE}")
+        print(f"  WGAN_N_ITERATIONS: {n_iterations}")
+        print(f"  WGAN_GENERATOR_LR: {cfg.WGAN_GENERATOR_LR}")
+        print(f"  WGAN_CRITIC_LR: {cfg.WGAN_CRITIC_LR}\n")
+        
+        # Create new simulator with artifact saving
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name
+        )
+        
+        # Load pretrained source weights
+        source_gen_path = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
+        
+        print(f"Loading pretrained weights...")
+        print(f"  Generator: {source_gen_path}")
+        print(f"  Critic: {source_critic_path}")
+        
+        self.simulator.g_net.load_weights(source_gen_path)
+        self.simulator.c_net.load_weights(source_critic_path)
+        
+        print(f"✓ Weights loaded successfully!\n")
+        
+        # Temporarily override iteration count for finetuning
+        original_iters = cfg.WGAN_N_ITERATIONS
+        cfg.WGAN_N_ITERATIONS = n_iterations
+        
+        # Finetune and save artifacts
+        print(f"Starting finetuning...")
+        self.simulator.train(target_data)
+        
+        # Restore original config
+        cfg.WGAN_N_ITERATIONS = original_iters
+        
+        print(f"\n✓ Target finetuning complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+        
+        return artifact_dir
+    
+    def finetune_target_shallow_freeze(self, source_artifact_dir, source_run_name,
+                                      target_data_path, artifact_dir, run_name,
+                                      freeze_mode='all-but-last', learning_rate=1e-5,
+                                      n_iterations=700, batch_size=None, critic_iters=None,
+                                      critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+        """
+        Finetune with selective layer freezing (shallow freeze strategy).
+        
+        Args:
+            source_artifact_dir: Directory containing source pretrained artifacts
+            source_run_name: Name of source pretraining run
+            target_data_path: Path to target training data CSV
+            artifact_dir: Directory to save finetuned artifacts
+            run_name: Name for this finetuning run
+            freeze_mode: Which layers to freeze ('none', 'all-but-last', 'all-but-2', or int)
+            learning_rate: Custom learning rate for finetuning
+            n_iterations: Number of finetuning iterations
+            batch_size: Custom batch size (None = use config default)
+            critic_iters: Custom critic iterations per generator update (None = use config default)
+            critic_lr: Custom critic learning rate override
+            use_ada: Enable Adversarial Data Augmentation (Gaussian noise during training)
+            ada_p: Probability of applying noise to each sample (0.0 to 1.0)
+            ada_noise: Standard deviation of Gaussian noise to add
+        """
+        print(f"\n{'='*60}")
+        print(f"SHALLOW FREEZE FINETUNING: {run_name}")
+        print(f"{'='*60}")
+        print(f"Loading source: {source_run_name}")
+        print(f"Freeze mode: {freeze_mode}")
+        print(f"Learning rate: {learning_rate:.0e}")
+        if use_ada:
+            print(f"ADA: enabled (p={ada_p}, noise={ada_noise:.4f})")
+        print()
+        
+        # Load target data
+        target_prices = self.load_price_data(target_data_path)
+        print(f"Target data points: {len(target_prices)}")
+        
+        # Create simulator with artifact saving and ADA configuration
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name,
+            critic_lr=critic_lr,
+            use_ada=use_ada,
+            ada_p=ada_p,
+            ada_noise=ada_noise
+        )
+        
+        # Load pretrained source weights (NO REINITIALIZATION)
+        source_gen_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_critic.weights.h5')
+        
+        print(f"Loading source weights...")
+        print(f"  Generator: {source_gen_path}")
+        print(f"  Critic: {source_critic_path}")
+        
+        self.simulator.g_net.load_weights(source_gen_path)
+        self.simulator.c_net.load_weights(source_critic_path)
+        print(f"✓ Weights loaded (NO REINITIALIZATION)")
+        
+        # === FREEZE LAYERS ===
+        n_gen_layers = len(self.simulator.g_net.layers)
+        freeze_index = self._compute_freeze_index(freeze_mode, n_gen_layers)
+        
+        print(f"\nFreezing generator layers 0-{freeze_index-1} (keeping {n_gen_layers - freeze_index} trainable)")
+        for i, layer in enumerate(self.simulator.g_net.layers):
+            layer.trainable = (i >= freeze_index)
+        
+        print(f"Trainable generator parameters: {self.simulator.g_net.count_params()}")
+        
+        # === CUSTOM HYPERPARAMETERS ===
+        # Override global config temporarily
+        original_gen_lr = cfg.WGAN_GENERATOR_LR
+        original_critic_lr = cfg.WGAN_CRITIC_LR
+        cfg.WGAN_GENERATOR_LR = learning_rate
+        # Allow overriding critic LR separately (useful for weaker-critic sweeps)
+        if critic_lr is not None:
+            cfg.WGAN_CRITIC_LR = critic_lr
+        else:
+            cfg.WGAN_CRITIC_LR = learning_rate
+        
+        original_iters = cfg.WGAN_N_ITERATIONS
+        cfg.WGAN_N_ITERATIONS = n_iterations
+        
+        original_batch_size = cfg.WGAN_BATCH_SIZE
+        original_critic_iters = cfg.WGAN_CRITIC_ITERS
+        
+        if batch_size is not None:
+            cfg.WGAN_BATCH_SIZE = batch_size
+        
+        if critic_iters is not None:
+            cfg.WGAN_CRITIC_ITERS = critic_iters
+        
+        print(f"Training config:")
+        print(f"  Learning rate: {learning_rate:.0e}")
+        print(f"  Iterations: {n_iterations}")
+        print(f"  Batch size: {cfg.WGAN_BATCH_SIZE}")
+        print(f"  Critic iters: {cfg.WGAN_CRITIC_ITERS}")
+        
+        # Train (with frozen layers)
+        print(f"\nStarting shallow-freeze finetuning...")
+        self.simulator.train(target_prices)
+        
+        # Restore original config
+        cfg.WGAN_GENERATOR_LR = original_gen_lr
+        cfg.WGAN_CRITIC_LR = original_critic_lr
+        cfg.WGAN_N_ITERATIONS = original_iters
+        cfg.WGAN_BATCH_SIZE = original_batch_size
+        cfg.WGAN_CRITIC_ITERS = original_critic_iters
+        
+        print(f"\n✓ Shallow-freeze finetuning complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+        
+        return artifact_dir
+    
+    def _compute_freeze_index(self, freeze_mode, n_layers):
+        """
+        Compute which layer index to freeze up to.
+        
+        Args:
+            freeze_mode: 'none', 'all-but-last', 'all-but-2', or int
+            n_layers: Total number of layers
+            
+        Returns:
+            Layer index - freeze layers 0 to (index-1), keep index and beyond trainable
+        """
+        if freeze_mode == 'none':
+            return 0  # Freeze nothing
+        elif freeze_mode == 'all-but-last':
+            return max(0, n_layers - 1)  # Freeze all but last
+        elif freeze_mode == 'all-but-2':
+            return max(0, n_layers - 2)  # Freeze all but last 2
+        elif isinstance(freeze_mode, int):
+            return max(0, freeze_mode)
+        else:
+            raise ValueError(f"Unknown freeze mode: {freeze_mode}")
+    
+    def load_trained_model(self, artifact_dir, run_name):
+        """
+        Load a trained model from artifacts.
+        
+        Args:
+            artifact_dir: Directory containing model artifacts
+            run_name: Name of the training run
+            
+        Returns:
+            Loaded simulator ready for generation
+        """
+        print(f"Loading trained model: {run_name}")
+        
+        # Create simulator (no artifact saving needed for loading)
+        self.simulator = WGANSimulator(rng=self.rng)
+        
+        # Load weights
+        gen_path = os.path.join(artifact_dir, f'{run_name}_generator.weights.h5')
+        critic_path = os.path.join(artifact_dir, f'{run_name}_critic.weights.h5')
+        
+        self.simulator.g_net.load_weights(gen_path)
+        self.simulator.c_net.load_weights(critic_path)
+        
+        # Load scalers (critical for correct generation)
+        scaler_x_path = os.path.join(artifact_dir, f'{run_name}_scaler_x.joblib')
+        scaler_y_path = os.path.join(artifact_dir, f'{run_name}_scaler_y.joblib')
+        
+        self.simulator.scaler_x = joblib.load(scaler_x_path)
+        self.simulator.scaler_y = joblib.load(scaler_y_path)
+        
+        print(f"✓ Model loaded: {run_name}\n")
+        
+        return self.simulator
+    
+    def generate_samples(self, context_prices, n_samples=10000, align_distribution=False):
+        """
+        Generate synthetic log-returns from trained model using diverse context windows.
+        
+        Uses multiple historical context windows (not just the last one) to generate
+        samples, which produces smoother, more diverse distributions.
+        
+        Args:
+            context_prices: Historical prices to use as context
+            n_samples: Number of samples to generate
+            align_distribution: Whether to align to historical mean/std
+            
+        Returns:
+            Array of generated log-returns (flattened)
+        """
+        if self.simulator is None:
+            raise ValueError("No model loaded. Call load_trained_model() first.")
+        
+        print(f"Generating {n_samples} synthetic samples...")
+        
+        log_returns = np.diff(np.log(context_prices))
+        
+        # Extract ALL possible context windows from historical data
+        x_data = []
+        for i in range(cfg.WGAN_WINDOW_SIZE, len(log_returns) - cfg.HORIZON + 1):
+            x_data.append(log_returns[i - cfg.WGAN_WINDOW_SIZE:i])
+        
+        if len(x_data) == 0:
+            raise ValueError(f"Not enough data for context windows. Need at least {cfg.WGAN_WINDOW_SIZE + cfg.HORIZON} returns.")
+        
+        x_norm = self.simulator.scaler_x.transform(np.array(x_data))
+        
+        # Use multiple diverse contexts for generation (key for smooth distributions!)
+        n_contexts = min(1000, len(x_norm))
+        n_samples_per_context = max(1, n_samples // n_contexts)
+        
+        print(f"  Using {n_contexts} diverse context windows, {n_samples_per_context} samples each")
+        
+        context_batch = x_norm[:n_contexts]
+        
+        all_samples = []
+        for _ in range(n_samples_per_context):
+            # Fresh noise for each round
+            noise = self.rng.normal(size=(n_contexts, cfg.WGAN_Z_DIM))
+            
+            # Generate from all contexts simultaneously
+            gen_norm = self.simulator.g_net([context_batch, noise], training=False).numpy()
+            gen_returns = self.simulator.scaler_y.inverse_transform(gen_norm)
+            
+            all_samples.append(gen_returns)
+        
+        # Concatenate all batches
+        all_returns = np.concatenate(all_samples, axis=0)
+        
+        # Optional alignment
+        if align_distribution:
+            hist_mean, hist_std = log_returns.mean(), log_returns.std()
+            gen_mean, gen_std = all_returns.mean(), all_returns.std()
+            if gen_std > 0:
+                all_returns = hist_mean + (all_returns - gen_mean) / gen_std * hist_std
+        
+        print(f"✓ Generated {len(all_returns.flatten())} samples\n")
+        
+        return all_returns.flatten()
+    
+    def load_price_data(self, filepath):
+        """
+        Load price data from CSV file.
+        
+        Args:
+            filepath: Path to CSV file with price data
+            
+        Returns:
+            Numpy array of prices
+        """
+        df = pd.read_csv(filepath, index_col=0, parse_dates=True)
+        
+        # Assume first column is the price (or only column)
+        if df.shape[1] == 1:
+            prices = df.iloc[:, 0].values
+        else:
+            # If multiple columns, take 'Close' or first column
+            if 'Close' in df.columns:
+                prices = df['Close'].values
+            else:
+                prices = df.iloc[:, 0].values
+        
+        return prices
