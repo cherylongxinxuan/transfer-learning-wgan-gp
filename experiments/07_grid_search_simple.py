@@ -84,7 +84,7 @@ def main():
     print("="*80 + "\n")
     
     # Setup paths
-    source_artifact_dir = './runs/final_baseline'
+    source_artifact_dir = './runs/testing_baseline'
     target_train_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
     
     print(f"Source artifacts: {source_artifact_dir}")

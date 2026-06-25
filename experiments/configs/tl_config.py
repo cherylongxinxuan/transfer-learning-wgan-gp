@@ -24,9 +24,9 @@ TL_MAX_POWER_LAW_SAMPLES = 100     # Samples for power law fitting
 
 # ==================== Artifact Directories ====================
 # MUST CHANGE THIS EVERYTIME TO AVOVID OVERWRITING PREVIOUS RUNS
-TL_RUNS_DIR = './runs/final_shallow_freeze'
-TL_PLOTS_DIR = './plots/final_shallow_freeze'
-TL_RESULTS_DIR = './results/final_shallow_freeze'
+TL_RUNS_DIR = './runs/testing_shallow_freeze'
+TL_PLOTS_DIR = './plots/testing_shallow_freeze'
+TL_RESULTS_DIR = './results/testing_shallow_freeze'
 
 # ==================== Data Settings ====================
 TL_SOURCE_ASSET = 'AAPL'
@@ -35,9 +35,9 @@ TL_SOURCE_PERIOD = '1y'
 TL_TARGET_PERIODS = ['1y', '3m']  # For baseline comparison
 
 # ==================== Run Names ====================
-TL_SOURCE_RUN_NAME = f'final_source_{TL_SOURCE_ASSET}_{TL_SOURCE_PERIOD}'
-TL_FINETUNE_1Y_RUN_NAME = f'final_finetune_{TL_TARGET_ASSET}_1y'
-TL_FINETUNE_3M_RUN_NAME = f'final_finetune_{TL_TARGET_ASSET}_3m'
+TL_SOURCE_RUN_NAME = f'testing_source_{TL_SOURCE_ASSET}_{TL_SOURCE_PERIOD}'
+TL_FINETUNE_1Y_RUN_NAME = f'testing_finetune_{TL_TARGET_ASSET}_1y'
+TL_FINETUNE_3M_RUN_NAME = f'testing_finetune_{TL_TARGET_ASSET}_3m'
 
 # ==================== Seeds ====================
 TL_PRETRAIN_SEED = 42
