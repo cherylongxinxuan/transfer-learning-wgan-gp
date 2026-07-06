@@ -1,8 +1,8 @@
 """
 08: Shallow Freeze + ADA — Sweep, Ranking, and Best-Eval Save
 
-Takes the best shallow-freeze configuration (freeze_mode=13, lr=1e-5) and
-applies Gaussian noise augmentation (ADA) during training to see if it helps.
+Takes the best shallow-freeze configuration (from 07_train_sf.py's best_config.json)
+and applies Gaussian noise augmentation (ADA) during training to see if it helps.
 
 Steps:
   1. Sweep 16 (ada_p, ada_noise) combinations
@@ -35,9 +35,19 @@ from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
 
 
-# Best SF hyperparameters (from 07_train_sf.py ranking)
-FREEZE_MODE    = 13
-LEARNING_RATE  = 1e-5
+def _load_best_sf_config() -> dict:
+    cfg_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'best_sf', 'best_config.json')
+    if not os.path.exists(cfg_path):
+        raise FileNotFoundError(
+            f"Best SF config not found: {cfg_path}\n"
+            "Please run 07_train_sf.py first."
+        )
+    with open(cfg_path) as f:
+        return json.load(f)
+
+BEST_SF_CONFIG = _load_best_sf_config()
+FREEZE_MODE    = BEST_SF_CONFIG['freeze_mode']
+LEARNING_RATE  = BEST_SF_CONFIG['learning_rate']
 
 # (ada_p, ada_noise) grid
 ADA_CONFIGS = [
