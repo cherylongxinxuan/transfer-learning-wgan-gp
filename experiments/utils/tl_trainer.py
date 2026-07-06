@@ -434,6 +434,162 @@ class TLTrainer:
             return 0  # all frozen
         return max(0, n_layers - phase)
 
+    # ──────────────────────────────────────────────────────────────────────────
+    # Reinit-Last-K
+    # ──────────────────────────────────────────────────────────────────────────
+
+    def finetune_target_reinit_last_k(self, source_artifact_dir, source_run_name,
+                                      target_data, artifact_dir, run_name,
+                                      n_iterations=None, gen_lr=None, crit_lr=None,
+                                      k=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+        """
+        Finetune with reinit-last-k transfer learning strategy.
+
+        Reinitialises the final K Dense layers (the "head") and freezes all
+        earlier layers.  Preserves learned feature extractors while retraining
+        the task-specific output mapping.
+
+        Args:
+            source_artifact_dir: Directory directly containing the source weight files
+                (no trailing run-name subdir — weights are at
+                 source_artifact_dir/{source_run_name}_generator.weights.h5)
+            target_data: Price data array for the target domain
+            n_iterations: Training iterations (None = cfg.WGAN_N_ITERATIONS)
+            gen_lr: Generator LR (None = cfg value)
+            crit_lr: Critic LR (None = cfg value)
+            k: Number of final Dense layers to reinitialise (int > 0)
+            use_ada: Enable Gaussian noise augmentation
+        """
+        n_iterations = n_iterations or cfg.WGAN_N_ITERATIONS
+
+        print(f"\n{'='*70}")
+        print(f"REINIT-LAST-K FINETUNING: {run_name}")
+        print(f"{'='*70}")
+        print(f"Loading source: {source_run_name}")
+        print(f"K={k}, LR={gen_lr or cfg.WGAN_GENERATOR_LR:.0e}, iterations={n_iterations}")
+        if use_ada:
+            print(f"ADA: enabled (p={ada_p}, noise={ada_noise:.4f})")
+        print()
+
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name,
+            critic_lr=crit_lr,
+            use_ada=use_ada,
+            ada_p=ada_p,
+            ada_noise=ada_noise,
+        )
+
+        source_gen_path    = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
+
+        print(f"Loading pretrained weights from:")
+        print(f"  {source_gen_path}")
+        self.simulator.g_net.load_weights(source_gen_path)
+        self.simulator.c_net.load_weights(source_critic_path)
+        print(f"✓ Weights loaded (NO REINITIALIZATION of CNN layers)\n")
+
+        # Load source scalers if available
+        scaler_x_path = os.path.join(source_artifact_dir, f'{source_run_name}_scaler_x.joblib')
+        scaler_y_path = os.path.join(source_artifact_dir, f'{source_run_name}_scaler_y.joblib')
+        if os.path.exists(scaler_x_path) and os.path.exists(scaler_y_path):
+            self.simulator.scaler_x = joblib.load(scaler_x_path)
+            self.simulator.scaler_y = joblib.load(scaler_y_path)
+            print(f"✓ Source scalers loaded")
+        else:
+            print(f"  ⚠ Source scalers not found — using fresh scalers")
+
+        # Apply reinit-last-k
+        if isinstance(k, int) and k > 0:
+            last_k_indices, n_trainable = self._reinit_generator_last_k_layers(
+                self.simulator.g_net, k=k
+            )
+            print(f"  → Reinitialized layers at indices: {last_k_indices}")
+            print(f"  → Trainable parameters: {n_trainable:,}")
+        else:
+            print(f"  Transfer strategy: FULL FINETUNING (k not set)")
+
+        # Fresh critic (always retrained from scratch on target)
+        print(f"\n  Reinitializing critic (trained fresh on target)...")
+        self.simulator.c_net = self.simulator._build_critic()
+
+        gen_lr_to_use  = gen_lr or cfg.WGAN_GENERATOR_LR
+        crit_lr_to_use = crit_lr or cfg.WGAN_CRITIC_LR
+        self.simulator.g_opt, self.simulator.c_opt = self._create_separate_optimizers(
+            self.simulator.g_net, self.simulator.c_net,
+            gen_lr=gen_lr_to_use, crit_lr=crit_lr_to_use
+        )
+
+        original_iters = cfg.WGAN_N_ITERATIONS
+        cfg.WGAN_N_ITERATIONS = n_iterations
+        self.simulator.train(target_data)
+        cfg.WGAN_N_ITERATIONS = original_iters
+
+        print(f"\n✓ Reinit-Last-K finetuning complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+        return artifact_dir
+
+    def _identify_dense_layers(self, model):
+        """Return list of (layer_index, layer) for all Dense layers in model."""
+        return [
+            (i, layer) for i, layer in enumerate(model.layers)
+            if isinstance(layer, tf.keras.layers.Dense)
+        ]
+
+    def _reinit_generator_last_k_layers(self, model, k):
+        """
+        Reinitialise the last K Dense layers and freeze all others.
+
+        Returns (last_k_indices, n_trainable_params).
+        """
+        print(f"\n{'='*60}")
+        print(f"REINIT-LAST-K: Reinitialising final {k} Dense layers")
+        print(f"{'='*60}")
+
+        dense_layers = self._identify_dense_layers(model)
+        n_dense = len(dense_layers)
+
+        if n_dense == 0:
+            raise ValueError("No Dense layers found in the generator.")
+        if k > n_dense:
+            print(f"  ⚠ Requested k={k} but only {n_dense} Dense layers — clamping to {n_dense}")
+            k = n_dense
+
+        last_k_indices = [idx for idx, _ in dense_layers[-k:]]
+
+        print(f"\n  Dense layers ({n_dense} total):")
+        for idx, (layer_idx, layer) in enumerate(dense_layers):
+            marker = " ← REINIT" if layer_idx in last_k_indices else ""
+            print(f"    [{idx}] Layer {layer_idx} ({layer.name}): units={getattr(layer, 'units', '?')}{marker}")
+
+        # Reinitialise weights
+        for _, layer in dense_layers[-k:]:
+            layer.kernel.assign(tf.keras.initializers.GlorotUniform()(layer.kernel.shape))
+            if layer.bias is not None:
+                layer.bias.assign(tf.keras.initializers.Zeros()(layer.bias.shape))
+
+        # Set trainable flags
+        for idx, layer in enumerate(model.layers):
+            if idx in last_k_indices:
+                layer.trainable = True
+            elif isinstance(layer, tf.keras.layers.BatchNormalization):
+                layer.trainable = True  # keep BN adapting to target
+            else:
+                layer.trainable = False
+
+        n_trainable = sum(tf.size(w).numpy() for w in model.trainable_variables)
+        print(f"\n  Trainable parameters: {n_trainable:,} / {sum(tf.size(w).numpy() for w in model.weights):,} total")
+        print(f"{'='*60}\n")
+        return last_k_indices, n_trainable
+
+    def _create_separate_optimizers(self, generator_model, critic_model, gen_lr, crit_lr):
+        """Create fresh Adam optimizers for generator and critic."""
+        g_opt = tf.keras.optimizers.Adam(gen_lr,  beta_1=0.0, beta_2=0.9)
+        c_opt = tf.keras.optimizers.Adam(crit_lr, beta_1=0.0, beta_2=0.9)
+        print(f"  ✓ Optimizers reset (gen_lr={gen_lr:.0e}, crit_lr={crit_lr:.0e})")
+        return g_opt, c_opt
+
     def load_trained_model(self, artifact_dir, run_name):
         """
         Load a trained model from artifacts.

@@ -32,6 +32,8 @@ COLOR_MAP = {
     'SF + ADA':     '#7B68EE',   # medium slate blue
     'Progressive Unfreeze': '#0288D1',  # blue
     'PU + ADA':     '#00838F',   # teal
+    'Reinit-K':     '#6A1B9A',   # deep purple
+    'RK + ADA':     '#AD1457',   # deep pink
 }
 
 
@@ -40,6 +42,8 @@ def get_color(name):
     if name in COLOR_MAP:
         return COLOR_MAP[name]
     name_lower = name.lower()
+    if any(k in name_lower for k in ['reinit', 'rk']):
+        return '#6A1B9A'
     if any(k in name_lower for k in ['best pu', 'progressive', 'pu']):
         return '#0288D1'
     if any(k in name_lower for k in ['ada', 'augment']):

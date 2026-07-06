@@ -51,6 +51,15 @@ PU_RESULTS_DIR = './results/final_progressive_unfreezing'
 # Progressive Unfreezing + ADA pipeline
 PU_ADA_RUNS_DIR = './runs/final_progressive_unfreezing_ada_noise'
 
+# Reinit-K pipeline — scripts 21-23
+RK_RUNS_DIR    = './runs/final_reinit_k'
+RK_PLOTS_DIR   = './plots/final_reinit_k'
+RK_RESULTS_DIR = './results/final_reinit_k'
+
+# Reinit-K + ADA pipeline
+RK_ADA_RUNS_DIR    = './runs/final_reinit_k_ada_noise'
+RK_ADA_RESULTS_DIR = './results/final_reinit_k_ada_noise'
+
 # ==================== Data Settings ====================
 TL_SOURCE_ASSET = 'AAPL'
 TL_TARGET_ASSET = 'META'
