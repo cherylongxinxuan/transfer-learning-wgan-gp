@@ -1,0 +1,310 @@
+"""
+08: Shallow Freeze + ADA — Sweep, Ranking, and Best-Eval Save
+
+Takes the best shallow-freeze configuration (freeze_mode=13, lr=1e-5) and
+applies Gaussian noise augmentation (ADA) during training to see if it helps.
+
+Steps:
+  1. Sweep 16 (ada_p, ada_noise) combinations
+  2. Rank all configs by 6 evaluation metrics
+  3. Save the best config's full evaluation to SF_RESULTS_DIR/best_sf_ada/
+     so that 09_compare_sf.py can load pre-computed results.
+
+Prerequisites:
+- Run 07_train_sf.py first (uses best SF config as starting point)
+"""
+
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).parent.parent))
+
+from experiments.configs import finetune_3m_config as cfg
+sys.modules['config'] = cfg
+
+from experiments.configs import tl_config as tl_cfg
+import os
+os.environ.setdefault('PYTHONHASHSEED', str(tl_cfg.TL_FINETUNE_3M_SEED))
+os.environ.setdefault('TF_DETERMINISTIC_OPS', '1')
+os.environ.setdefault('TF_CUDNN_DETERMINISM', '1')
+
+import csv
+import json
+import numpy as np
+import pandas as pd
+from experiments.utils.tl_trainer import TLTrainer
+from experiments.utils.evaluation import StylizedFactsEvaluator
+
+
+# Best SF hyperparameters (from 07_train_sf.py ranking)
+FREEZE_MODE    = 13
+LEARNING_RATE  = 1e-5
+
+# (ada_p, ada_noise) grid
+ADA_CONFIGS = [
+    (0.0, 0.0),   # baseline (no augmentation)
+    (0.2, 0.01), (0.2, 0.02), (0.2, 0.05),
+    (0.5, 0.01), (0.5, 0.02), (0.5, 0.05),
+    (0.8, 0.01), (0.8, 0.02), (0.8, 0.05),
+    (0.2, 0.1),  (0.2, 0.2),
+    (0.5, 0.1),  (0.5, 0.2),
+    (0.8, 0.1),  (0.8, 0.2),
+]
+
+METRIC_TARGETS = {
+    'ks_statistic':         0.1,
+    'wasserstein_distance': 0.05,
+    'mean_error':           0.01,
+    'std_error':            0.02,
+    'acf_mae':              0.05,
+    'vol_acf_mae':          0.05,
+}
+
+
+def compute_score(metrics: dict) -> float:
+    scores = [
+        min(metrics.get(k, float('inf')) / t, 1.0)
+        for k, t in METRIC_TARGETS.items()
+        if not np.isnan(metrics.get(k, float('nan')))
+    ]
+    return float(np.mean(scores)) if scores else float('inf')
+
+
+# ─────────────────────────────────────────────
+# ADA sweep training
+# ─────────────────────────────────────────────
+
+def train_ada_config(trainer, run_name, ada_p, ada_noise):
+    artifact_dir = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, run_name)
+    os.makedirs(artifact_dir, exist_ok=True)
+
+    try:
+        trainer.finetune_target_shallow_freeze(
+            source_artifact_dir=tl_cfg.BASELINE_RUNS_DIR,
+            source_run_name=tl_cfg.TL_SOURCE_RUN_NAME,
+            target_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv',
+            artifact_dir=artifact_dir,
+            run_name=run_name,
+            freeze_mode=FREEZE_MODE,
+            learning_rate=LEARNING_RATE,
+            n_iterations=cfg.WGAN_N_ITERATIONS,
+            use_ada=True,
+            ada_p=ada_p,
+            ada_noise=ada_noise,
+        )
+        return {'status': 'success', 'error': ''}
+    except Exception as e:
+        import traceback
+        return {'status': 'failed', 'error': str(e)}
+
+
+# ─────────────────────────────────────────────
+# Ranking
+# ─────────────────────────────────────────────
+
+def evaluate_all_ada_runs(holdout_path):
+    results = []
+    run_names = sorted(
+        d for d in os.listdir(tl_cfg.SF_ADA_RUNS_DIR)
+        if d.startswith('ada_p') and os.path.isdir(os.path.join(tl_cfg.SF_ADA_RUNS_DIR, d))
+    )
+
+    for idx, run_name in enumerate(run_names, 1):
+        print(f"[{idx}/{len(run_names)}] Evaluating {run_name}...", end=' ', flush=True)
+        run_dir = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, run_name)
+        try:
+            trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
+            trainer.simulator = trainer.load_trained_model(run_dir, run_name)
+
+            holdout_prices = trainer.load_price_data(holdout_path)
+            holdout_returns = np.diff(np.log(holdout_prices))
+            train_prices = trainer.load_price_data(
+                f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
+            )
+            syn_returns = trainer.generate_samples(
+                context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
+            )
+
+            evaluator = StylizedFactsEvaluator()
+            metrics = evaluator.evaluate_all(holdout_returns, syn_returns)
+
+            # Parse ada_p and ada_noise from run_name: ada_p{p}_noise{noise}
+            parts = run_name.split('_')
+            ada_p    = float(parts[1].replace('p', ''))
+            ada_noise = float(parts[2].replace('noise', ''))
+
+            results.append({
+                'run_name':            run_name,
+                'ada_p':               ada_p,
+                'ada_noise':           ada_noise,
+                'ks_statistic':        metrics.get('ks_statistic', np.nan),
+                'wasserstein_distance': metrics.get('wasserstein_distance', np.nan),
+                'mean_error':          metrics.get('mean_error', np.nan),
+                'std_error':           metrics.get('std_error', np.nan),
+                'acf_mae':             metrics.get('acf_mae', np.nan),
+                'vol_acf_mae':         metrics.get('vol_acf_mae', np.nan),
+            })
+            print("✓")
+        except Exception as e:
+            print(f"✗ {str(e)[:60]}")
+
+    return results
+
+
+# ─────────────────────────────────────────────
+# Save best-eval results
+# ─────────────────────────────────────────────
+
+def save_best_eval(best_row: dict, holdout_path: str):
+    """Save the best ADA config's full evaluation to SF_RESULTS_DIR/best_sf_ada/."""
+    run_name = best_row['run_name']
+    run_dir = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, run_name)
+    out_dir = os.path.join(tl_cfg.SF_RESULTS_DIR, 'best_sf_ada')
+    os.makedirs(out_dir, exist_ok=True)
+
+    trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
+    trainer.simulator = trainer.load_trained_model(run_dir, run_name)
+
+    holdout_prices = trainer.load_price_data(holdout_path)
+    holdout_returns = np.diff(np.log(holdout_prices))
+    train_prices = trainer.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    syn_returns = trainer.generate_samples(
+        context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
+    )
+
+    evaluator = StylizedFactsEvaluator()
+    full_metrics = evaluator.evaluate_all(holdout_returns, syn_returns)
+
+    saveable = {
+        k: v if isinstance(v, np.ndarray) else float(v)
+        for k, v in full_metrics.items()
+    }
+    np.savez(os.path.join(out_dir, 'evaluation_metrics.npz'), **saveable)
+    np.save(os.path.join(out_dir, 'synthetic_returns.npy'), syn_returns)
+
+    best_config = {
+        'model':         f"ADA (p={best_row['ada_p']}, noise={best_row['ada_noise']:.2f})",
+        'run_name':      run_name,
+        'runs_dir':      tl_cfg.SF_ADA_RUNS_DIR,
+        'ada_p':         best_row['ada_p'],
+        'ada_noise':     best_row['ada_noise'],
+        'overall_score': best_row['overall_score'],
+    }
+    with open(os.path.join(out_dir, 'best_config.json'), 'w') as f:
+        json.dump(best_config, f, indent=2)
+
+    print(f"✓ Best ADA eval saved to: {out_dir}")
+    return out_dir
+
+
+# ─────────────────────────────────────────────
+# Main
+# ─────────────────────────────────────────────
+
+def main():
+    print("\n" + "="*90)
+    print("SHALLOW FREEZE + ADA: SWEEP + RANKING + BEST-EVAL SAVE")
+    print("="*90)
+    print(f"\nFixed hyperparams: freeze_mode={FREEZE_MODE}, lr={LEARNING_RATE:.0e}")
+    print(f"ADA sweep: {len(ADA_CONFIGS)} (ada_p, ada_noise) combinations\n")
+
+    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    os.makedirs(tl_cfg.SF_ADA_RUNS_DIR, exist_ok=True)
+
+    # ── Step 1: ADA sweep training ───────────────────────────────────────────
+    print("="*90)
+    print("STEP 1: TRAINING ADA CONFIGURATIONS")
+    print("="*90 + "\n")
+
+    summary_path = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, 'ada_sweep_summary.csv')
+    fieldnames = ['run_name', 'ada_p', 'ada_noise', 'status', 'error']
+
+    trainer = TLTrainer(seed=tl_cfg.TL_FINETUNE_3M_SEED)
+
+    with open(summary_path, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for i, (ada_p, ada_noise) in enumerate(ADA_CONFIGS, 1):
+            run_name = f'ada_p{ada_p:g}_noise{ada_noise:g}'
+            print(f"[{i}/{len(ADA_CONFIGS)}] {run_name} (p={ada_p}, noise={ada_noise})")
+            res = train_ada_config(trainer, run_name, ada_p, ada_noise)
+            writer.writerow({'run_name': run_name, 'ada_p': ada_p,
+                             'ada_noise': ada_noise, **res})
+            f.flush()
+            print(f"  {'✓' if res['status'] == 'success' else '✗'} {res['status']}\n")
+
+    print(f"✓ Sweep summary saved to: {summary_path}\n")
+
+    # ── Step 2: Ranking ──────────────────────────────────────────────────────
+    print("="*90)
+    print("STEP 2: EVALUATING AND RANKING ADA CONFIGURATIONS")
+    print("="*90 + "\n")
+
+    eval_results = evaluate_all_ada_runs(holdout_path)
+    print(f"\n✓ Evaluated {len(eval_results)} configurations\n")
+
+    for r in eval_results:
+        r['overall_score'] = compute_score(r)
+
+    display_cols = ['run_name', 'ada_p', 'ada_noise',
+                    'ks_statistic', 'wasserstein_distance', 'mean_error',
+                    'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
+    results_df = pd.DataFrame([{k: r[k] for k in display_cols} for r in eval_results])
+    results_df = results_df.sort_values('overall_score')
+
+    experiment_dir = os.path.join(tl_cfg.SF_RESULTS_DIR, 'ada_noise_sweep_evaluation')
+    os.makedirs(experiment_dir, exist_ok=True)
+
+    rankings_csv = os.path.join(experiment_dir, 'ada_noise_rankings.csv')
+    results_df.to_csv(rankings_csv, index=False)
+
+    pd.set_option('display.max_rows', None)
+    pd.set_option('display.width', 150)
+    print(results_df.to_string(index=False))
+
+    best_display = results_df.iloc[0]
+    print(f"\n{'='*90}")
+    print("BEST ADA CONFIGURATION")
+    print(f"{'='*90}")
+    print(f"\nModel: ADA (p={best_display['ada_p']}, noise={best_display['ada_noise']:.2f})")
+    print(f"Overall Score: {best_display['overall_score']:.4f}")
+    print(f"  KS Statistic:     {best_display['ks_statistic']:.6f}")
+    print(f"  Wasserstein Dist: {best_display['wasserstein_distance']:.6f}")
+
+    # Save best ADA config JSON (legacy location)
+    best_info = {
+        'model':         f"ADA (p={best_display['ada_p']}, noise={best_display['ada_noise']:.2f})",
+        'ada_p':         float(best_display['ada_p']),
+        'ada_noise':     float(best_display['ada_noise']),
+        'overall_score': float(best_display['overall_score']),
+        'metrics': {
+            'ks':          float(best_display['ks_statistic']),
+            'wasserstein': float(best_display['wasserstein_distance']),
+            'mean_error':  float(best_display['mean_error']),
+            'std_error':   float(best_display['std_error']),
+            'acf_mae':     float(best_display['acf_mae']),
+            'vol_acf_mae': float(best_display['vol_acf_mae']),
+        }
+    }
+    best_json = os.path.join(experiment_dir, 'best_ada_noise_configuration.json')
+    with open(best_json, 'w') as f:
+        json.dump(best_info, f, indent=2)
+    print(f"\n✓ Rankings saved to: {rankings_csv}")
+    print(f"✓ Best ADA config saved to: {best_json}")
+
+    # ── Step 3: Save best-eval results ───────────────────────────────────────
+    print(f"\n{'='*90}")
+    print("STEP 3: SAVING BEST ADA EVAL RESULTS")
+    print(f"{'='*90}\n")
+
+    best_full = next(r for r in eval_results if r['run_name'] == best_display['run_name'])
+    save_best_eval(best_full, holdout_path)
+
+    print(f"\n{'='*90}")
+    print("✓ SF + ADA PIPELINE COMPLETE")
+    print(f"{'='*90}")
+    print("\nNext step: python experiments/09_compare_sf.py")
+    print("="*90 + "\n")
+
+
+if __name__ == '__main__':
+    main()
