@@ -43,6 +43,14 @@ SF_RESULTS_DIR = './results/final_shallow_freeze'
 SF_ADA_RUNS_DIR  = './runs/final_shallow_freeze_ada_noise'
 SF_ADA_PLOTS_DIR = './plots/final_shallow_freeze_ada_noise'
 
+# Progressive Unfreezing pipeline — scripts 14-16
+PU_RUNS_DIR    = './runs/final_progressive_unfreezing'
+PU_PLOTS_DIR   = './plots/final_progressive_unfreezing'
+PU_RESULTS_DIR = './results/final_progressive_unfreezing'
+
+# Progressive Unfreezing + ADA pipeline
+PU_ADA_RUNS_DIR = './runs/final_progressive_unfreezing_ada_noise'
+
 # ==================== Data Settings ====================
 TL_SOURCE_ASSET = 'AAPL'
 TL_TARGET_ASSET = 'META'

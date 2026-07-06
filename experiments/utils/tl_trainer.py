@@ -286,11 +286,11 @@ class TLTrainer:
     def _compute_freeze_index(self, freeze_mode, n_layers):
         """
         Compute which layer index to freeze up to.
-        
+
         Args:
             freeze_mode: 'none', 'all-but-last', 'all-but-2', or int
             n_layers: Total number of layers
-            
+
         Returns:
             Layer index - freeze layers 0 to (index-1), keep index and beyond trainable
         """
@@ -304,7 +304,136 @@ class TLTrainer:
             return max(0, freeze_mode)
         else:
             raise ValueError(f"Unknown freeze mode: {freeze_mode}")
-    
+
+    def finetune_target_progressive_unfreezing(self, source_artifact_dir, source_run_name,
+                                              target_data_path, artifact_dir, run_name,
+                                              n_unfreeze_steps=3, learning_rate=1e-5,
+                                              n_iterations=700, batch_size=None, critic_iters=None,
+                                              critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+        """
+        Finetune with progressive unfreezing strategy.
+
+        Divides training into (n_unfreeze_steps + 1) phases:
+          Phase 0: All layers frozen
+          Phase k: Unfreeze top k layers
+          ...
+          Phase n: Unfreeze top n layers (mostly unfrozen)
+        """
+        print(f"\n{'='*60}")
+        print(f"PROGRESSIVE UNFREEZING FINETUNING: {run_name}")
+        print(f"{'='*60}")
+        print(f"Loading source: {source_run_name}")
+        print(f"Number of unfreezing steps: {n_unfreeze_steps}")
+        print(f"Learning rate: {learning_rate:.0e}")
+        if use_ada:
+            print(f"ADA: enabled (p={ada_p}, noise={ada_noise:.4f})")
+        print()
+
+        target_prices = self.load_price_data(target_data_path)
+        print(f"Target data points: {len(target_prices)}")
+
+        iterations_per_phase = n_iterations // (n_unfreeze_steps + 1)
+        remaining_iterations = n_iterations % (n_unfreeze_steps + 1)
+
+        print(f"Total iterations: {n_iterations}")
+        print(f"Iterations per phase: {iterations_per_phase}")
+        print(f"Progressive unfreezing phases: {n_unfreeze_steps + 1}\n")
+
+        original_gen_lr    = cfg.WGAN_GENERATOR_LR
+        original_critic_lr = cfg.WGAN_CRITIC_LR
+        original_iters     = cfg.WGAN_N_ITERATIONS
+        original_batch     = cfg.WGAN_BATCH_SIZE
+        original_c_iters   = cfg.WGAN_CRITIC_ITERS
+
+        cfg.WGAN_GENERATOR_LR = learning_rate
+        cfg.WGAN_CRITIC_LR    = critic_lr if critic_lr is not None else learning_rate
+
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name,
+            use_ada=use_ada,
+            ada_p=ada_p,
+            ada_noise=ada_noise,
+        )
+
+        source_gen_path    = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_critic.weights.h5')
+
+        print(f"Loading source weights...")
+        self.simulator.g_net.load_weights(source_gen_path)
+        self.simulator.c_net.load_weights(source_critic_path)
+        print(f"✓ Weights loaded (NO REINITIALIZATION)\n")
+
+        if batch_size is not None:
+            cfg.WGAN_BATCH_SIZE = batch_size
+        if critic_iters is not None:
+            cfg.WGAN_CRITIC_ITERS = critic_iters
+
+        n_gen_layers = len(self.simulator.g_net.layers)
+        print(f"Total generator layers: {n_gen_layers}\n")
+
+        all_losses = []
+        global_iteration = 0
+
+        for phase in range(n_unfreeze_steps + 1):
+            freeze_index = self._compute_unfreeze_phase_index(phase, n_gen_layers, n_unfreeze_steps)
+
+            for i, layer in enumerate(self.simulator.g_net.layers):
+                layer.trainable = (i >= freeze_index)
+
+            phase_iterations = (iterations_per_phase + remaining_iterations
+                                if phase == n_unfreeze_steps else iterations_per_phase)
+
+            print(f"┌─ Phase {phase}/{n_unfreeze_steps}: Unfreeze top {phase} layer(s)")
+            print(f"│  Frozen layers: 0-{freeze_index-1}")
+            print(f"│  Trainable layers: {freeze_index}-{n_gen_layers-1}")
+            print(f"│  Trainable parameters: {self.simulator.g_net.count_params()}")
+            print(f"│  Training iterations: {phase_iterations}/{n_iterations}")
+            print(f"└─ Starting training...\n")
+
+            cfg.WGAN_N_ITERATIONS = phase_iterations
+            self.simulator.train(target_prices)
+
+            loss_npz_path = os.path.join(artifact_dir, f'{run_name}_losses.npz')
+            if os.path.exists(loss_npz_path):
+                loss_data  = np.load(loss_npz_path)
+                c_losses   = loss_data['critic_losses']
+                g_losses   = loss_data['generator_losses']
+                log_interval = max(1, phase_iterations // len(c_losses)) if len(c_losses) > 0 else 1
+                for i, (c_loss, g_loss) in enumerate(zip(c_losses, g_losses)):
+                    all_losses.append({
+                        'iteration':      global_iteration + i * log_interval,
+                        'phase':          phase,
+                        'critic_loss':    float(c_loss),
+                        'generator_loss': float(g_loss),
+                    })
+                global_iteration += phase_iterations
+
+            print()
+
+        if all_losses:
+            merged_df = pd.DataFrame(all_losses)
+            loss_csv_path = os.path.join(artifact_dir, f'{run_name}_losses.csv')
+            merged_df.to_csv(loss_csv_path, index=False)
+            print(f"✓ Saved phase-annotated losses to {loss_csv_path}\n")
+
+        cfg.WGAN_GENERATOR_LR = original_gen_lr
+        cfg.WGAN_CRITIC_LR    = original_critic_lr
+        cfg.WGAN_N_ITERATIONS = original_iters
+        cfg.WGAN_BATCH_SIZE   = original_batch
+        cfg.WGAN_CRITIC_ITERS = original_c_iters
+
+        print(f"\n✓ Progressive unfreezing finetuning complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+        return artifact_dir
+
+    def _compute_unfreeze_phase_index(self, phase, n_layers, n_unfreeze_steps):
+        """Return freeze_index for a given progressive-unfreezing phase."""
+        if phase == 0:
+            return 0  # all frozen
+        return max(0, n_layers - phase)
+
     def load_trained_model(self, artifact_dir, run_name):
         """
         Load a trained model from artifacts.

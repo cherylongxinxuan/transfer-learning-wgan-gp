@@ -8,6 +8,7 @@ Creates plots for:
 - Stylized facts summaries
 """
 
+import os
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -19,6 +20,33 @@ sns.set_style("whitegrid")
 plt.rcParams['figure.dpi'] = 150
 plt.rcParams['savefig.dpi'] = 150
 plt.rcParams['font.size'] = 10
+
+# Standardised color scheme — extend here when adding new methods
+COLOR_MAP = {
+    '1y finetune':  '#2E7D32',   # dark green
+    '1y':           '#2E7D32',
+    '3m finetune':  '#E65100',   # dark orange
+    '3m':           '#E65100',
+    'real':         '#1565C0',   # dark blue
+    'Shallow Freeze': '#DC143C', # crimson
+    'SF + ADA':     '#7B68EE',   # medium slate blue
+    'Progressive Unfreeze': '#0288D1',  # blue
+    'PU + ADA':     '#00838F',   # teal
+}
+
+
+def get_color(name):
+    """Return a colour for the given experiment name."""
+    if name in COLOR_MAP:
+        return COLOR_MAP[name]
+    name_lower = name.lower()
+    if any(k in name_lower for k in ['best pu', 'progressive', 'pu']):
+        return '#0288D1'
+    if any(k in name_lower for k in ['ada', 'augment']):
+        return '#00838F'
+    if any(k in name_lower for k in ['best', 'grid search', 'shallow', 'sf']):
+        return '#D32F2F'
+    return '#555555'
 
 
 def plot_distribution_comparison(real_returns, synthetic_dict, title="Distribution Comparison",
@@ -35,22 +63,14 @@ def plot_distribution_comparison(real_returns, synthetic_dict, title="Distributi
     """
     fig, ax = plt.subplots(figsize=(12, 6))
     
-    # Standardized colors
-    colors_map = {
-        '1y finetune': '#2E7D32',    # Dark green
-        '3m finetune': '#E65100',    # Dark orange
-        'real': '#1565C0',           # Dark blue
-        'Best Grid Search (fm=20, lr=1e-05)': '#D32F2F',  # Dark red
-    }
-    
     # Plot real distribution first
-    ax.hist(real_returns, bins=bins, alpha=0.6, density=True, 
-            label='Real (Holdout)', color=colors_map['real'],
+    ax.hist(real_returns, bins=bins, alpha=0.6, density=True,
+            label='Real (Holdout)', color=get_color('real'),
             edgecolor='none')
-    
+
     # Plot synthetic distributions
     for name, syn_returns in synthetic_dict.items():
-        color = colors_map.get(name, '#555555')
+        color = get_color(name)
         ax.hist(syn_returns, bins=bins, alpha=0.5, density=True,
                 label=name, color=color, edgecolor='none')
     
@@ -375,66 +395,121 @@ def plot_distribution_with_kde(real_returns, synthetic_dict, title="Distribution
     plt.close()
 
 
-def plot_training_curves(losses_dict, save_path=None):
+def plot_training_curves(losses_dict, save_path=None, pu_losses_csv=None):
     """
-    Plot training curves (critic and generator losses) for multiple experiments on same axes.
-    
+    Plot training curves (critic and generator losses) for multiple experiments.
+
     Args:
         losses_dict: Dict of {experiment_name: (critic_losses, generator_losses)}
         save_path: Path to save figure
+        pu_losses_csv: Optional path to phase-annotated PU losses CSV.  When
+            provided the PU critic loss is drawn as a continuous line from the
+            CSV with vertical lines at phase boundaries.
     """
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    
-    colors = {
-        '1y finetune': '#2E7D32',      # Dark green
-        '3m finetune': '#E65100',      # Dark orange
-        'Best Grid Search (fm=20, lr=1e-05)': '#D32F2F',  # Dark red
-    }
-    
-    # Plot Critic losses
+
+    names = list(losses_dict.keys())
+
+    # ── Critic loss ──────────────────────────────────────────────────────────
     ax = axes[0]
-    for name, (c_losses, g_losses) in losses_dict.items():
+    for name, (c_losses, _) in losses_dict.items():
         iterations = np.arange(len(c_losses))
-        
-        # Moving average for smoothing
-        window = max(1, len(c_losses) // 100)
-        c_smooth = pd.Series(c_losses).rolling(window=window, center=True).mean()
-        
-        color = colors.get(name, plt.cm.Set2(list(losses_dict.keys()).index(name)))
+        window     = max(1, len(c_losses) // 100)
+        c_smooth   = pd.Series(c_losses).rolling(window=window, center=True).mean()
+        color      = get_color(name)
         ax.plot(iterations, c_smooth, color=color, linewidth=2.5, label=name, alpha=0.9)
-    
+
+    if pu_losses_csv and os.path.exists(pu_losses_csv):
+        pu_df = pd.read_csv(pu_losses_csv)
+        ax.plot(pu_df['iteration'], pu_df['critic_loss'],
+                color=get_color('Progressive Unfreeze'), linewidth=2.5,
+                label='Progressive Unfreeze', alpha=0.9)
+        if 'phase' in pu_df.columns:
+            for phase in sorted(pu_df['phase'].unique())[:-1]:
+                boundary = pu_df[pu_df['phase'] == phase]['iteration'].max()
+                ax.axvline(boundary, color='gray', linestyle=':', alpha=0.6, linewidth=1.5)
+
     ax.set_xlabel('Iteration', fontsize=12, fontweight='bold')
     ax.set_ylabel('Critic Loss', fontsize=12, fontweight='bold')
     ax.set_title('(A) Critic Loss Trajectory', fontsize=13, fontweight='bold')
     ax.legend(fontsize=11, loc='best', framealpha=0.95)
     ax.grid(True, alpha=0.3)
-    
-    # Plot Generator losses
+
+    # ── Generator loss ────────────────────────────────────────────────────────
     ax = axes[1]
-    for name, (c_losses, g_losses) in losses_dict.items():
+    for name, (_, g_losses) in losses_dict.items():
         iterations = np.arange(len(g_losses))
-        
-        # Moving average for smoothing
-        window = max(1, len(g_losses) // 100)
-        g_smooth = pd.Series(g_losses).rolling(window=window, center=True).mean()
-        
-        color = colors.get(name, plt.cm.Set2(list(losses_dict.keys()).index(name)))
+        window     = max(1, len(g_losses) // 100)
+        g_smooth   = pd.Series(g_losses).rolling(window=window, center=True).mean()
+        color      = get_color(name)
         ax.plot(iterations, g_smooth, color=color, linewidth=2.5, label=name, alpha=0.9)
-    
+
+    if pu_losses_csv and os.path.exists(pu_losses_csv):
+        pu_df = pd.read_csv(pu_losses_csv)
+        ax.plot(pu_df['iteration'], pu_df['generator_loss'],
+                color=get_color('Progressive Unfreeze'), linewidth=2.5,
+                label='Progressive Unfreeze', alpha=0.9)
+
     ax.set_xlabel('Iteration', fontsize=12, fontweight='bold')
     ax.set_ylabel('Generator Loss', fontsize=12, fontweight='bold')
     ax.set_title('(B) Generator Loss Trajectory', fontsize=13, fontweight='bold')
     ax.legend(fontsize=11, loc='best')
     ax.grid(True, alpha=0.3)
-    
+
     plt.tight_layout()
-    
+
     if save_path:
         plt.savefig(save_path, bbox_inches='tight', dpi=150)
         print(f"✓ Saved training curves to: {save_path}")
     else:
         plt.show()
-    
+
+    plt.close()
+
+
+def plot_progressive_unfreezing_losses(csv_path, save_path=None, experiment_name='Progressive Unfreeze'):
+    """
+    Plot phase-annotated training losses for a progressive unfreezing run.
+
+    Each phase is coloured differently; vertical dotted lines mark transitions.
+    """
+    losses_df = pd.read_csv(csv_path)
+
+    if 'phase' not in losses_df.columns:
+        print(f"⚠ No 'phase' column in {csv_path} — skipping phase-annotated plot")
+        return
+
+    fig, ax = plt.subplots(1, 1, figsize=(16, 6))
+
+    phases      = sorted(losses_df['phase'].unique())
+    base_color  = get_color(experiment_name)
+    phase_alphas = np.linspace(0.4, 1.0, len(phases))
+
+    for phase, alpha in zip(phases, phase_alphas):
+        phase_data = losses_df[losses_df['phase'] == phase]
+        ax.plot(phase_data['iteration'], phase_data['critic_loss'],
+                color=base_color, linewidth=2.5, alpha=alpha,
+                label=f'Phase {phase}')
+
+        if phase < phases[-1]:
+            boundary = phase_data['iteration'].max()
+            ax.axvline(boundary, color='gray', linestyle=':', alpha=0.6, linewidth=2)
+
+    ax.set_xlabel('Iteration', fontsize=13, fontweight='bold')
+    ax.set_ylabel('Critic Loss', fontsize=13, fontweight='bold')
+    ax.set_title(f'Progressive Unfreezing — Phase-Annotated Critic Loss ({experiment_name})',
+                 fontsize=14, fontweight='bold')
+    ax.legend(fontsize=11, loc='best', framealpha=0.95)
+    ax.grid(True, alpha=0.3, linestyle='--')
+
+    plt.tight_layout()
+
+    if save_path:
+        plt.savefig(save_path, bbox_inches='tight', dpi=150)
+        print(f"✓ Saved PU phase-annotated losses to: {save_path}")
+    else:
+        plt.show()
+
     plt.close()
 
 
