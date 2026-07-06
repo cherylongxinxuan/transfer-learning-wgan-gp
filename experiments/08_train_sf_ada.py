@@ -89,7 +89,7 @@ def train_ada_config(trainer, run_name, ada_p, ada_noise):
 
     try:
         trainer.finetune_target_shallow_freeze(
-            source_artifact_dir=tl_cfg.BASELINE_RUNS_DIR,
+            source_artifact_dir=os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME),
             source_run_name=tl_cfg.TL_SOURCE_RUN_NAME,
             target_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv',
             artifact_dir=artifact_dir,
