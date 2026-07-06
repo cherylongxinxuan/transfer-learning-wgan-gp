@@ -38,30 +38,18 @@ from scipy.stats import gaussian_kde
 
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator, WeightChangeAnalyzer
+from experiments.utils.results_io import load_results as _load_results, load_weight_changes
 
 
 def load_baseline_results(experiment_name):
-    """Load baseline evaluation results from final_baseline."""
-    results_dir = os.path.join('./results/final_baseline', experiment_name)
-    
-    # Load metrics
-    metrics_file = os.path.join(results_dir, 'evaluation_metrics.npz')
-    with np.load(metrics_file) as data:
-        metrics = {k: v.item() if isinstance(v, np.ndarray) and v.ndim == 0 else v 
-                   for k, v in data.items()}
-    
-    # Load synthetic returns
-    returns_file = os.path.join(results_dir, 'synthetic_returns.npy')
-    synthetic_returns = np.load(returns_file)
-    
-    return metrics, synthetic_returns
+    return _load_results(tl_cfg.BASELINE_RESULTS_DIR, experiment_name)
 
 
 def load_best_sf_config():
     """Load the best shallow freeze configuration from JSON."""
     import json
     
-    config_path = './results/final_shallow_freeze/grid_search_evaluation/best_configuration.json'
+    config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'grid_search_evaluation', 'best_configuration.json')
     
     if os.path.exists(config_path):
         with open(config_path, 'r') as f:
@@ -86,7 +74,7 @@ def load_best_ada_config():
     """Load the best ADA noise configuration from JSON."""
     import json
     
-    config_path = './results/final_shallow_freeze/ada_noise_sweep_evaluation/best_ada_noise_configuration.json'
+    config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'ada_noise_sweep_evaluation', 'best_ada_noise_configuration.json')
     
     if os.path.exists(config_path):
         with open(config_path, 'r') as f:
@@ -342,13 +330,13 @@ def generate_consolidated_plots(output_dir):
     # Load best SF config
     sf_model_name, sf_run_name, sf_config = load_best_sf_config()
     print(f"\n✓ Best SF: {sf_model_name}")
-    sf_run_dir = os.path.join('runs/final_shallow_freeze', sf_run_name)
+    sf_run_dir = os.path.join(tl_cfg.SF_RUNS_DIR, sf_run_name)
     results_sf, syn_returns_sf = evaluate_model(holdout_path, sf_run_dir, sf_run_name)
     
     # Load best ADA config
     ada_model_name, ada_run_name, ada_config = load_best_ada_config()
     print(f"✓ Best ADA: {ada_model_name}")
-    ada_run_dir = os.path.join('runs/final_shallow_freeze_ada_noise', ada_run_name)
+    ada_run_dir = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, ada_run_name)
     results_ada, syn_returns_ada = evaluate_model(holdout_path, ada_run_dir, ada_run_name)
     print()
     
@@ -466,11 +454,11 @@ def generate_consolidated_plots(output_dir):
     print("\nLoading weight adaptation data...")
     
     analyzer = WeightChangeAnalyzer()
-    source_artifact_dir = os.path.join('./runs/final_baseline', tl_cfg.TL_SOURCE_RUN_NAME)
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     
     weight_changes_1y = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_1y'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_1y'),
         'final_finetune_META_1y',
         analyzer
     )
@@ -479,7 +467,7 @@ def generate_consolidated_plots(output_dir):
     
     weight_changes_3m = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_3m'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_3m'),
         'final_finetune_META_3m',
         analyzer
     )
@@ -488,7 +476,7 @@ def generate_consolidated_plots(output_dir):
     
     weight_changes_sf = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('runs/final_shallow_freeze', sf_run_name),
+        os.path.join(tl_cfg.SF_RUNS_DIR, sf_run_name),
         sf_run_name,
         analyzer
     )
@@ -497,7 +485,7 @@ def generate_consolidated_plots(output_dir):
     
     weight_changes_ada = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('runs/final_shallow_freeze_ada_noise', ada_run_name),
+        os.path.join(tl_cfg.SF_ADA_RUNS_DIR, ada_run_name),
         ada_run_name,
         analyzer
     )
@@ -550,7 +538,7 @@ def main():
     print("CONSOLIDATED COMPARISON: ALL VARIANTS (2x2 MATRIX)")
     print(f"{'='*80}\n")
     
-    output_dir = os.path.join(tl_cfg.TL_PLOTS_DIR, 'consolidated_2x2_comparison')
+    output_dir = os.path.join(tl_cfg.SF_PLOTS_DIR, 'consolidated_2x2_comparison')
     generate_consolidated_plots(output_dir)
     
     print("="*80)

@@ -1,8 +1,8 @@
 """
-Transfer Learning Configuration for WGAN-GP Baseline Experiments
+Transfer Learning Configuration for WGAN-GP Experiments
 
 This config defines shared settings for:
-- Artifact directories
+- Artifact directories (three separate pipeline sets)
 - Data asset/period names
 - Evaluation settings
 - Seeds
@@ -11,6 +11,12 @@ Training hyperparameters (window size, batch size, iterations, LRs) are in:
 - source_config.py (for pretraining)
 - finetune_1y_config.py (for 1y finetuning)
 - finetune_3m_config.py (for 3m finetuning)
+
+Pipeline overview:
+  Baseline  (scripts 00-05): pretrain AAPL → finetune META 1y/3m → compare
+  SF        (scripts 06-10): grid search shallow-freeze configs on META 3m
+  SF+ADA    (scripts 10a-11): ADA noise sweep on top of best SF config
+  Analysis  (scripts 12-13): consolidated comparisons across all three
 """
 
 # ==================== Evaluation Settings ====================
@@ -23,10 +29,19 @@ TL_CONFIDENCE_LEVEL = 1.96         # For ACF confidence bands (95%)
 TL_MAX_POWER_LAW_SAMPLES = 100     # Samples for power law fitting
 
 # ==================== Artifact Directories ====================
-# MUST CHANGE THIS EVERYTIME TO AVOVID OVERWRITING PREVIOUS RUNS
-TL_RUNS_DIR = './runs/final_shallow_freeze'
-TL_PLOTS_DIR = './plots/final_shallow_freeze'
-TL_RESULTS_DIR = './results/final_shallow_freeze'
+# Baseline pipeline — scripts 00-05
+BASELINE_RUNS_DIR    = './runs/final_baseline'
+BASELINE_PLOTS_DIR   = './plots/final_baseline'
+BASELINE_RESULTS_DIR = './results/final_baseline'
+
+# Shallow-freeze pipeline — scripts 06-10
+SF_RUNS_DIR    = './runs/final_shallow_freeze'
+SF_PLOTS_DIR   = './plots/final_shallow_freeze'
+SF_RESULTS_DIR = './results/final_shallow_freeze'
+
+# Shallow-freeze + ADA pipeline — scripts 10a-11
+SF_ADA_RUNS_DIR  = './runs/final_shallow_freeze_ada_noise'
+SF_ADA_PLOTS_DIR = './plots/final_shallow_freeze_ada_noise'
 
 # ==================== Data Settings ====================
 TL_SOURCE_ASSET = 'AAPL'

@@ -185,7 +185,7 @@ def main():
     print("="*80 + "\n")
     
     # Setup paths
-    source_artifact_dir = os.path.join('./runs/final_baseline')
+    source_artifact_dir = tl_cfg.BASELINE_RUNS_DIR
     source_run_name = tl_cfg.TL_SOURCE_RUN_NAME
     output_dir = './plots/architecture_diagrams'
     

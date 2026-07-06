@@ -58,7 +58,7 @@ def main():
     print(f"✓ Loaded {len(source_prices)} price points\n")
     
     # Setup artifact directory
-    artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
+    artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     os.makedirs(artifact_dir, exist_ok=True)
     
     # Pretrain

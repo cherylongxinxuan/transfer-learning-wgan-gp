@@ -25,44 +25,18 @@ from experiments.utils.visualization import (
     plot_all_moments_sidebyside,
     plot_training_curves,
 )
+from experiments.utils.results_io import load_results as _load_results, load_training_losses
 
 
 def load_results(experiment_name):
-    """Load saved results for an experiment."""
-    results_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, experiment_name)
-    
-    # Load metrics
-    metrics_file = os.path.join(results_dir, 'evaluation_metrics.npz')
-    with np.load(metrics_file) as data:
-        metrics = {k: v.item() if isinstance(v, np.ndarray) and v.ndim == 0 else v 
-                   for k, v in data.items()}
-    
-    # Load synthetic returns
-    returns_file = os.path.join(results_dir, 'synthetic_returns.npy')
-    synthetic_returns = np.load(returns_file)
-    
-    return metrics, synthetic_returns
-
-
-def load_training_losses(artifact_dir, run_name):
-    """Load training losses from saved artifacts."""
-    losses_file = os.path.join(artifact_dir, f'{run_name}_losses.npz')
-    
-    if os.path.exists(losses_file):
-        losses_data = np.load(losses_file)
-        c_losses = losses_data['critic_losses']
-        g_losses = losses_data['generator_losses']
-        return c_losses, g_losses
-    else:
-        print(f"  ⚠ Losses file not found: {losses_file}")
-        return None, None
+    return _load_results(tl_cfg.BASELINE_RESULTS_DIR, experiment_name)
 
 
 def main():
     """Generate side-by-side comparison plots."""
     
     # Setup output directory
-    output_dir = os.path.join(tl_cfg.TL_PLOTS_DIR, 'final_final_baseline')
+    output_dir = os.path.join(tl_cfg.BASELINE_PLOTS_DIR, 'final_final_baseline')
     os.makedirs(output_dir, exist_ok=True)
     
     print(f"\n{'='*70}")
@@ -142,11 +116,11 @@ def main():
     print("Creating training curves plot...")
     
     c_losses_1y, g_losses_1y = load_training_losses(
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
         tl_cfg.TL_FINETUNE_1Y_RUN_NAME
     )
     c_losses_3m, g_losses_3m = load_training_losses(
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
         tl_cfg.TL_FINETUNE_3M_RUN_NAME
     )
     

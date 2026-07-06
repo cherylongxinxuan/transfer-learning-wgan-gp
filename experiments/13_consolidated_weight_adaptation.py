@@ -30,21 +30,7 @@ import matplotlib.pyplot as plt
 import json
 
 from experiments.utils.evaluation import WeightChangeAnalyzer
-
-
-def load_weight_changes(source_dir, source_name, finetuned_dir, finetuned_name, analyzer):
-    """Load and compute weight changes between source and finetuned models."""
-    source_gen_path = os.path.join(source_dir, f'{source_name}_generator.weights.h5')
-    finetuned_gen_path = os.path.join(finetuned_dir, f'{finetuned_name}_generator.weights.h5')
-    
-    if not os.path.exists(source_gen_path):
-        print(f"    ⚠ Source weights not found: {source_gen_path}")
-        return None
-    if not os.path.exists(finetuned_gen_path):
-        print(f"    ⚠ Finetuned weights not found: {finetuned_gen_path}")
-        return None
-    
-    return analyzer.compute_weight_changes_from_paths(source_gen_path, finetuned_gen_path)
+from experiments.utils.results_io import load_weight_changes
 
 
 def load_best_configs():
@@ -54,7 +40,7 @@ def load_best_configs():
     configs = {}
     
     # Best SF config
-    sf_config_path = './results/final_shallow_freeze/grid_search_evaluation/best_configuration.json'
+    sf_config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'grid_search_evaluation', 'best_configuration.json')
     if os.path.exists(sf_config_path):
         with open(sf_config_path, 'r') as f:
             sf_config = json.load(f)
@@ -64,7 +50,7 @@ def load_best_configs():
         }
     
     # Best ADA config
-    ada_config_path = './results/final_shallow_freeze/ada_noise_sweep_evaluation/best_ada_noise_configuration.json'
+    ada_config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'ada_noise_sweep_evaluation', 'best_ada_noise_configuration.json')
     if os.path.exists(ada_config_path):
         with open(ada_config_path, 'r') as f:
             ada_config = json.load(f)
@@ -99,13 +85,13 @@ def plot_weight_adaptation_consolidated(output_dir):
     print("Loading weight adaptation data for all variants...")
     
     analyzer = WeightChangeAnalyzer()
-    source_artifact_dir = os.path.join('./runs/final_baseline', tl_cfg.TL_SOURCE_RUN_NAME)
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     
     # 1y finetune
     print(f"  Loading 1y finetune...")
     weight_changes_1y = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_1y'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_1y'),
         'final_finetune_META_1y',
         analyzer
     )
@@ -115,7 +101,7 @@ def plot_weight_adaptation_consolidated(output_dir):
     print(f"  Loading 3m finetune...")
     weight_changes_3m = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_3m'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_3m'),
         'final_finetune_META_3m',
         analyzer
     )
@@ -126,7 +112,7 @@ def plot_weight_adaptation_consolidated(output_dir):
     sf_run_name = f'sf_freeze_{sf_fm}_lr_1e-05'
     weight_changes_sf = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('runs/final_shallow_freeze', sf_run_name),
+        os.path.join(tl_cfg.SF_RUNS_DIR, sf_run_name),
         sf_run_name,
         analyzer
     )
@@ -137,7 +123,7 @@ def plot_weight_adaptation_consolidated(output_dir):
     ada_run_name = f'ada_p{ada_p}_noise{ada_noise}'
     weight_changes_ada = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('runs/final_shallow_freeze_ada_noise', ada_run_name),
+        os.path.join(tl_cfg.SF_ADA_RUNS_DIR, ada_run_name),
         ada_run_name,
         analyzer
     )
@@ -218,7 +204,7 @@ def main():
     print("CONSOLIDATED WEIGHT ADAPTATION MAGNITUDE PLOT")
     print(f"{'='*80}\n")
     
-    output_dir = os.path.join(tl_cfg.TL_PLOTS_DIR, 'consolidated_weight_adaptation')
+    output_dir = os.path.join(tl_cfg.SF_PLOTS_DIR, 'consolidated_weight_adaptation')
     plot_weight_adaptation_consolidated(output_dir)
     
     print("="*80)

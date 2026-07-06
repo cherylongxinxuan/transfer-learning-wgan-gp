@@ -38,36 +38,11 @@ from experiments.utils.visualization import (
     plot_acf_multivariant_sidebyside,
     plot_training_curves,
 )
+from experiments.utils.results_io import load_results as _load_results, load_training_losses
 
 
 def load_baseline_results(experiment_name):
-    """Load baseline evaluation results from final_baseline."""
-    results_dir = os.path.join('./results/final_baseline', experiment_name)
-    
-    # Load metrics
-    metrics_file = os.path.join(results_dir, 'evaluation_metrics.npz')
-    with np.load(metrics_file) as data:
-        metrics = {k: v.item() if isinstance(v, np.ndarray) and v.ndim == 0 else v 
-                   for k, v in data.items()}
-    
-    # Load synthetic returns
-    returns_file = os.path.join(results_dir, 'synthetic_returns.npy')
-    synthetic_returns = np.load(returns_file)
-    
-    return metrics, synthetic_returns
-
-
-def load_training_losses(artifact_dir, run_name):
-    """Load training losses from saved artifacts."""
-    losses_file = os.path.join(artifact_dir, f'{run_name}_losses.npz')
-    
-    if os.path.exists(losses_file):
-        losses_data = np.load(losses_file)
-        c_losses = losses_data['critic_losses']
-        g_losses = losses_data['generator_losses']
-        return c_losses, g_losses
-    else:
-        return None, None
+    return _load_results(tl_cfg.BASELINE_RESULTS_DIR, experiment_name)
 
 
 def load_best_grid_search_config(variant_name='base'):
@@ -75,9 +50,9 @@ def load_best_grid_search_config(variant_name='base'):
     import json
     
     if variant_name == 'base':
-        config_path = './results/final_shallow_freeze/grid_search_evaluation/best_configuration.json'
+        config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'grid_search_evaluation', 'best_configuration.json')
     else:  # ada_noise
-        config_path = './results/final_shallow_freeze/ada_noise_sweep_evaluation/best_ada_noise_configuration.json'
+        config_path = os.path.join(tl_cfg.SF_RESULTS_DIR, 'ada_noise_sweep_evaluation', 'best_ada_noise_configuration.json')
     
     if os.path.exists(config_path):
         with open(config_path, 'r') as f:
@@ -91,7 +66,7 @@ def load_best_grid_search_config(variant_name='base'):
 def evaluate_best_grid_search(holdout_path, run_name, config_name):
     """Evaluate the best grid search configuration."""
     
-    run_dir = os.path.join(tl_cfg.TL_RUNS_DIR, run_name)
+    run_dir = os.path.join(tl_cfg.SF_RUNS_DIR, run_name)
     
     # Load model
     trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
@@ -207,15 +182,15 @@ def generate_sidebyside_plots(output_dir, variant_name='base'):
     print("Creating training curves plot...")
     
     c_losses_1y, g_losses_1y = load_training_losses(
-        os.path.join('./runs/final_baseline', tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
         tl_cfg.TL_FINETUNE_1Y_RUN_NAME
     )
     c_losses_3m, g_losses_3m = load_training_losses(
-        os.path.join('./runs/final_baseline', tl_cfg.TL_FINETUNE_3M_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
         tl_cfg.TL_FINETUNE_3M_RUN_NAME
     )
     c_losses_tl, g_losses_tl = load_training_losses(
-        os.path.join(tl_cfg.TL_RUNS_DIR, run_name),
+        os.path.join(tl_cfg.SF_RUNS_DIR, run_name),
         run_name
     )
     
@@ -307,11 +282,11 @@ def main():
     print(f"{'='*80}\n")
     
     # Generate for base shallow freeze
-    output_dir_base = os.path.join(tl_cfg.TL_PLOTS_DIR, 'final_final_shallow_freeze')
+    output_dir_base = os.path.join(tl_cfg.SF_PLOTS_DIR, 'final_final_shallow_freeze')
     generate_sidebyside_plots(output_dir_base, variant_name='base')
-    
+
     # Generate for shallow freeze + ada noise
-    output_dir_ada = os.path.join(tl_cfg.TL_PLOTS_DIR, 'final_final_shallow_freeze_ada_noise')
+    output_dir_ada = os.path.join(tl_cfg.SF_ADA_PLOTS_DIR, 'final_final_shallow_freeze_ada_noise')
     try:
         generate_sidebyside_plots(output_dir_ada, variant_name='ada_noise')
     except Exception as e:

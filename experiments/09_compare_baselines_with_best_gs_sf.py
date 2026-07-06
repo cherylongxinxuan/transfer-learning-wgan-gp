@@ -50,54 +50,17 @@ from experiments.utils.visualization import (
     plot_adaptation_diagnostic
 )
 import matplotlib.pyplot as plt
+from experiments.utils.results_io import load_results as _load_results, load_training_losses, load_weight_changes
 
 
 def load_baseline_results(experiment_name):
-    """Load baseline evaluation results."""
-    results_dir = os.path.join('./results/final_baseline', experiment_name)
-    
-    # Load metrics
-    metrics_file = os.path.join(results_dir, 'evaluation_metrics.npz')
-    with np.load(metrics_file) as data:
-        metrics = {k: v.item() if isinstance(v, np.ndarray) and v.ndim == 0 else v 
-                   for k, v in data.items()}
-    
-    # Load synthetic returns
-    returns_file = os.path.join(results_dir, 'synthetic_returns.npy')
-    synthetic_returns = np.load(returns_file)
-    
-    return metrics, synthetic_returns
-
-
-def load_training_losses(artifact_dir, run_name):
-    """Load training losses from saved artifacts."""
-    losses_file = os.path.join(artifact_dir, f'{run_name}_losses.npz')
-    
-    if os.path.exists(losses_file):
-        losses_data = np.load(losses_file)
-        c_losses = losses_data['critic_losses']
-        g_losses = losses_data['generator_losses']
-        return c_losses, g_losses
-    else:
-        print(f"  ⚠ Losses file not found: {losses_file}")
-        return None, None
-
-
-def load_weight_changes(source_dir, source_name, finetuned_dir, finetuned_name, analyzer):
-    """Load and compute weight changes between source and finetuned models."""
-    source_gen_path = os.path.join(source_dir, f'{source_name}_generator.weights.h5')
-    finetuned_gen_path = os.path.join(finetuned_dir, f'{finetuned_name}_generator.weights.h5')
-    
-    if not os.path.exists(source_gen_path) or not os.path.exists(finetuned_gen_path):
-        return None
-    
-    return analyzer.compute_weight_changes_from_paths(source_gen_path, finetuned_gen_path)
+    return _load_results(tl_cfg.BASELINE_RESULTS_DIR, experiment_name)
 
 
 def evaluate_best_grid_search(holdout_path, best_config_name='sf_freeze_13_lr_1e-05'):
     """Evaluate the best grid search configuration."""
     
-    run_dir = os.path.join(tl_cfg.TL_RUNS_DIR, best_config_name)
+    run_dir = os.path.join(tl_cfg.SF_RUNS_DIR, best_config_name)
     
     # Load model
     trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
@@ -136,7 +99,7 @@ def main():
     print("="*80 + "\n")
     
     # Output directory
-    comparison_dir = tl_cfg.TL_PLOTS_DIR
+    comparison_dir = tl_cfg.SF_PLOTS_DIR
     os.makedirs(comparison_dir, exist_ok=True)
     
     holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
@@ -286,16 +249,16 @@ def main():
     
     # === TRAINING CURVES FOR BEST TL CONFIG ===
     print("Creating training curves plot...")
-    best_tl_artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, 'sf_freeze_20_lr_1e-05')
+    best_tl_artifact_dir = os.path.join(tl_cfg.SF_RUNS_DIR, 'sf_freeze_20_lr_1e-05')
     
     # Load training losses for baselines (from final_baseline directory)
     # and best TL (from final_shallow_freeze directory)
     c_losses_1y, g_losses_1y = load_training_losses(
-        os.path.join('./runs/final_baseline', 'final_finetune_META_1y'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_1y'),
         'final_finetune_META_1y'
     )
     c_losses_3m, g_losses_3m = load_training_losses(
-        os.path.join('./runs/final_baseline', 'final_finetune_META_3m'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_3m'),
         'final_finetune_META_3m'
     )
     c_losses_tl, g_losses_tl = load_training_losses(
@@ -319,17 +282,17 @@ def main():
     
     analyzer = WeightChangeAnalyzer()
     # Source model is in final_baseline directory
-    source_artifact_dir = os.path.join('./runs/final_baseline', tl_cfg.TL_SOURCE_RUN_NAME)
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     
     weight_changes_1y = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_1y'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_1y'),
         'final_finetune_META_1y',
         analyzer
     )
     weight_changes_3m = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join('./runs/final_baseline', 'final_finetune_META_3m'),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, 'final_finetune_META_3m'),
         'final_finetune_META_3m',
         analyzer
     )

@@ -29,7 +29,7 @@ def evaluate_grid_search_runs(holdout_path):
     """Evaluate all grid search runs and return metrics."""
     
     grid_search_runs = []
-    runs_dir = tl_cfg.TL_RUNS_DIR
+    runs_dir = tl_cfg.SF_RUNS_DIR
     
     # Find all shallow-freeze runs
     for run_name in sorted(os.listdir(runs_dir)):
@@ -136,7 +136,7 @@ def main():
     print("GRID SEARCH RANKING: FIND BEST CONFIGURATION")
     print("="*90 + "\n")
     
-    experiment_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, 'grid_search_evaluation')
+    experiment_dir = os.path.join(tl_cfg.SF_RESULTS_DIR, 'grid_search_evaluation')
     os.makedirs(experiment_dir, exist_ok=True)
     
     holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'

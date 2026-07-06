@@ -48,7 +48,7 @@ def main():
     trainer = TLTrainer(seed=tl_cfg.TL_FINETUNE_1Y_SEED)
     
     # Check source artifacts exist
-    source_artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     source_gen_path = os.path.join(source_artifact_dir, f'{tl_cfg.TL_SOURCE_RUN_NAME}_generator.weights.h5')
     
     if not os.path.exists(source_gen_path):
@@ -72,7 +72,7 @@ def main():
     print(f"✓ Loaded {len(target_prices)} price points\n")
     
     # Setup artifact directory
-    artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
+    artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
     os.makedirs(artifact_dir, exist_ok=True)
     
     # Finetune
@@ -120,7 +120,7 @@ def main():
     evaluator.print_summary(results, experiment_name="META 1y Finetune (Baseline)")
     
     # Save results
-    results_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
+    results_dir = os.path.join(tl_cfg.BASELINE_RESULTS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
     os.makedirs(results_dir, exist_ok=True)
     
     # Save metrics (convert numpy scalars to float for proper saving)

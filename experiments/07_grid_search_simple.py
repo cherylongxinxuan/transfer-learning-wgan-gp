@@ -32,7 +32,7 @@ def train_config(freeze_mode, learning_rate, source_artifact_dir, target_train_p
     """Train a single configuration."""
     
     config_name = f"sf_freeze_{freeze_mode}_lr_{learning_rate:.0e}"
-    run_artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, config_name)
+    run_artifact_dir = os.path.join(tl_cfg.SF_RUNS_DIR, config_name)
     os.makedirs(run_artifact_dir, exist_ok=True)
     
     print(f"\n[{config_idx}/{total_configs}] Training: {config_name}")
@@ -84,20 +84,20 @@ def main():
     print("="*80 + "\n")
     
     # Setup paths
-    source_artifact_dir = './runs/testing_baseline'
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     target_train_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
-    
+
     print(f"Source artifacts: {source_artifact_dir}")
     print(f"Target data: {target_train_path}")
-    print(f"Save to: {tl_cfg.TL_RUNS_DIR}\n")
-    
+    print(f"Save to: {tl_cfg.SF_RUNS_DIR}\n")
+
     # Check prerequisites
     if not os.path.exists(source_artifact_dir):
         raise FileNotFoundError(f"Source artifacts not found: {source_artifact_dir}")
     if not os.path.exists(target_train_path):
         raise FileNotFoundError(f"Target data not found: {target_train_path}")
-    
-    os.makedirs(tl_cfg.TL_RUNS_DIR, exist_ok=True)
+
+    os.makedirs(tl_cfg.SF_RUNS_DIR, exist_ok=True)
     
     # Grid search parameters (unique freezing depths)
     freeze_modes = ['none', 6, 13, 20, 'all-but-last']  # 0%, ~25%, ~50%, ~75%, ~99.9%
@@ -148,7 +148,7 @@ def main():
     print(f"Success rate: {100*successful/len(results_df):.1f}%\n")
     
     # Save log
-    log_file = os.path.join(tl_cfg.TL_RUNS_DIR, 'training_log.csv')
+    log_file = os.path.join(tl_cfg.SF_RUNS_DIR, 'training_log.csv')
     results_df.to_csv(log_file, index=False)
     print(f"✓ Training log saved: {log_file}\n")
     
@@ -161,7 +161,7 @@ def main():
     print("\n" + "="*80)
     print("✓ GRID SEARCH COMPLETE")
     print("="*80)
-    print(f"\nAll runs saved to: {tl_cfg.TL_RUNS_DIR}")
+    print(f"\nAll runs saved to: {tl_cfg.SF_RUNS_DIR}")
     print("Next: Run evaluation/visualization scripts on best configurations\n")
 
 

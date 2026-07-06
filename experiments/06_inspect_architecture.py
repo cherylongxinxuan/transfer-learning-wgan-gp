@@ -167,7 +167,7 @@ def inspect_critic_architecture(source_artifact_dir, source_run_name):
 if __name__ == '__main__':
     
     # Setup paths
-    source_artifact_dir = os.path.join('./runs/final_baseline')
+    source_artifact_dir = tl_cfg.BASELINE_RUNS_DIR
     source_run_name = tl_cfg.TL_SOURCE_RUN_NAME
     
     if not os.path.exists(source_artifact_dir):

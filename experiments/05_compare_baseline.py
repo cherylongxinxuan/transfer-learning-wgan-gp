@@ -37,81 +37,14 @@ from experiments.utils.visualization import (
     plot_adaptation_diagnostic
 )
 from experiments.configs import tl_config as tl_cfg
+from experiments.utils.results_io import load_results as _load_results, load_training_losses, load_weight_changes
 import os
 
 
 def load_results(experiment_name):
-    """Load saved results for an experiment."""
-    results_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, experiment_name)
-    
-    # Load metrics
-    metrics_file = os.path.join(results_dir, 'evaluation_metrics.npz')
-    with np.load(metrics_file) as data:
-        metrics = {k: v.item() if isinstance(v, np.ndarray) and v.ndim == 0 else v 
-                   for k, v in data.items()}
-    
-    # Debug: show what keys were loaded
+    metrics, synthetic_returns = _load_results(tl_cfg.BASELINE_RESULTS_DIR, experiment_name)
     print(f"  Keys loaded for {experiment_name}: {sorted([k for k in metrics.keys() if 'syn' in k])[:5]}...")
-    
-    # Load synthetic returns
-    returns_file = os.path.join(results_dir, 'synthetic_returns.npy')
-    synthetic_returns = np.load(returns_file)
-    
     return metrics, synthetic_returns
-
-
-def load_training_losses(artifact_dir, run_name):
-    """
-    Load training losses from saved artifacts.
-    
-    Args:
-        artifact_dir: Directory containing losses
-        run_name: Name of training run
-        
-    Returns:
-        Tuple of (critic_losses, generator_losses)
-    """
-    losses_file = os.path.join(artifact_dir, f'{run_name}_losses.npz')
-    
-    if os.path.exists(losses_file):
-        losses_data = np.load(losses_file)
-        c_losses = losses_data['critic_losses']
-        g_losses = losses_data['generator_losses']
-        return c_losses, g_losses
-    else:
-        print(f"  ⚠ Losses file not found: {losses_file}")
-        return None, None
-
-
-def load_weight_changes(source_dir, source_name, finetuned_dir, finetuned_name, analyzer):
-    """
-    Load and compute weight changes between source and finetuned models.
-    
-    Args:
-        source_dir: Directory with source model weights
-        source_name: Name of source model
-        finetuned_dir: Directory with finetuned model weights
-        finetuned_name: Name of finetuned model
-        analyzer: WeightChangeAnalyzer instance
-        
-    Returns:
-        Dictionary of weight changes
-    """
-    source_gen_path = os.path.join(source_dir, f'{source_name}_generator.weights.h5')
-    finetuned_gen_path = os.path.join(finetuned_dir, f'{finetuned_name}_generator.weights.h5')
-    
-    if os.path.exists(source_gen_path) and os.path.exists(finetuned_gen_path):
-        try:
-            weight_changes = analyzer.compute_weight_changes_from_paths(
-                source_gen_path, finetuned_gen_path
-            )
-            return weight_changes
-        except Exception as e:
-            print(f"  ⚠ Could not compute weight changes: {e}")
-            return None
-    else:
-        print(f"  ⚠ Weight files not found")
-        return None
 
 
 
@@ -123,8 +56,8 @@ def main():
     print("="*70 + "\n")
     
     # Check prerequisites
-    results_1y_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
-    results_3m_dir = os.path.join(tl_cfg.TL_RESULTS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME)
+    results_1y_dir = os.path.join(tl_cfg.BASELINE_RESULTS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME)
+    results_3m_dir = os.path.join(tl_cfg.BASELINE_RESULTS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME)
     
     if not os.path.exists(results_1y_dir):
         raise FileNotFoundError(
@@ -169,8 +102,8 @@ def main():
     print(f"  Syn Kurtosis:      {results_3m.get('syn_kurtosis', 'N/A')}")
     print("="*70 + "\n")
     
-    # Save plots directly into TL_PLOTS_DIR (no separate subfolder)
-    comparison_dir = tl_cfg.TL_PLOTS_DIR
+    # Save plots directly into BASELINE_PLOTS_DIR (no separate subfolder)
+    comparison_dir = tl_cfg.BASELINE_PLOTS_DIR
     os.makedirs(comparison_dir, exist_ok=True)
     
     # === DISTRIBUTION COMPARISON (LIKE YOUR SCREENSHOT) ===
@@ -255,15 +188,15 @@ def main():
     
     # === TRAINING CURVES ===
     print("Creating training curves plot...")
-    source_artifact_dir = os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
+    source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
     
     # Load training losses
     c_losses_1y, g_losses_1y = load_training_losses(
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
         tl_cfg.TL_FINETUNE_1Y_RUN_NAME
     )
     c_losses_3m, g_losses_3m = load_training_losses(
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
         tl_cfg.TL_FINETUNE_3M_RUN_NAME
     )
     
@@ -283,13 +216,13 @@ def main():
     
     weight_changes_1y = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_1Y_RUN_NAME),
         tl_cfg.TL_FINETUNE_1Y_RUN_NAME,
         analyzer
     )
     weight_changes_3m = load_weight_changes(
         source_artifact_dir, tl_cfg.TL_SOURCE_RUN_NAME,
-        os.path.join(tl_cfg.TL_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
+        os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_FINETUNE_3M_RUN_NAME),
         tl_cfg.TL_FINETUNE_3M_RUN_NAME,
         analyzer
     )

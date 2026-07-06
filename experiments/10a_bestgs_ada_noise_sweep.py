@@ -32,7 +32,7 @@ from experiments.utils.tl_trainer import TLTrainer
 FREEZE_MODE = 13
 LEARNING_RATE = 1e-5
 N_ITERATIONS = cfg.WGAN_N_ITERATIONS
-SOURCE_ARTIFACT_DIR = './runs/final_baseline'
+SOURCE_ARTIFACT_DIR = tl_cfg.BASELINE_RUNS_DIR
 SOURCE_RUN_NAME = tl_cfg.TL_SOURCE_RUN_NAME
 TARGET_DATA_PATH = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
 
@@ -64,7 +64,7 @@ ADA_CONFIGS = [
     (0.8, 0.2),
 ]
 
-RUNS_ROOT = './runs/final_shallow_freeze_ada_noise'
+RUNS_ROOT = tl_cfg.SF_ADA_RUNS_DIR
 os.makedirs(RUNS_ROOT, exist_ok=True)
 
 summary_path = os.path.join(RUNS_ROOT, 'grid_search_ada_noise_summary.csv')

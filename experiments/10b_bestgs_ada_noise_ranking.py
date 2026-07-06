@@ -150,8 +150,8 @@ def main():
     print("ADA NOISE SWEEP RANKING: FIND BEST (ada_p, ada_noise) CONFIGURATION")
     print("="*100 + "\n")
     
-    runs_root = './runs/final_shallow_freeze_ada_noise'
-    experiment_dir = os.path.join(runs_root, 'ranking_results')
+    runs_root = tl_cfg.SF_ADA_RUNS_DIR
+    experiment_dir = os.path.join(tl_cfg.SF_RESULTS_DIR, 'ada_noise_sweep_evaluation')
     os.makedirs(experiment_dir, exist_ok=True)
     
     holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
