@@ -217,8 +217,8 @@ class TLTrainer:
         )
         
         # Load pretrained source weights (NO REINITIALIZATION)
-        source_gen_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_generator.weights.h5')
-        source_critic_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_critic.weights.h5')
+        source_gen_path = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
         
         print(f"Loading source weights...")
         print(f"  Generator: {source_gen_path}")
@@ -357,8 +357,8 @@ class TLTrainer:
             ada_noise=ada_noise,
         )
 
-        source_gen_path    = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_generator.weights.h5')
-        source_critic_path = os.path.join(source_artifact_dir, source_run_name, f'{source_run_name}_critic.weights.h5')
+        source_gen_path    = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
+        source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
 
         print(f"Loading source weights...")
         self.simulator.g_net.load_weights(source_gen_path)
