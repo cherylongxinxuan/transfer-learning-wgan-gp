@@ -76,7 +76,7 @@ def train_config(n_unfreeze_steps, learning_rate, source_artifact_dir, target_tr
             run_name=config_name,
             n_unfreeze_steps=n_unfreeze_steps,
             learning_rate=learning_rate,
-            n_iterations=cfg.WGAN_N_ITERATIONS,
+            n_iterations=tl_cfg.PU_N_ITERATIONS,
         )
         print(f"  ✓ Training complete")
         return {'config_name': config_name, 'n_unfreeze_steps': n_unfreeze_steps,

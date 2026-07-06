@@ -96,7 +96,7 @@ def train_ada_config(trainer, run_name, ada_p, ada_noise):
             run_name=run_name,
             freeze_mode=FREEZE_MODE,
             learning_rate=LEARNING_RATE,
-            n_iterations=cfg.WGAN_N_ITERATIONS,
+            n_iterations=tl_cfg.SF_N_ITERATIONS,
             use_ada=True,
             ada_p=ada_p,
             ada_noise=ada_noise,

@@ -77,7 +77,7 @@ def train_config(freeze_mode, learning_rate, source_artifact_dir, target_train_p
             run_name=config_name,
             freeze_mode=freeze_mode,
             learning_rate=learning_rate,
-            n_iterations=cfg.WGAN_N_ITERATIONS,
+            n_iterations=tl_cfg.SF_N_ITERATIONS,
         )
         print(f"  ✓ Training complete")
         return {'config_name': config_name, 'freeze_mode': freeze_mode,
