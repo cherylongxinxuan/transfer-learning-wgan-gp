@@ -38,9 +38,9 @@ from experiments.utils.visualization import (
     plot_training_curves,
     plot_weight_changes,
     plot_adaptation_diagnostic,
-    plot_autocorrelation_sidebyside,
-    plot_distribution_sidebyside,
-    plot_all_moments_sidebyside,
+    plot_acf_multivariant_sidebyside,
+    plot_distribution_multivariant_sidebyside,
+    plot_moment_comparison,
 )
 from experiments.utils.results_io import load_results as _load_results, load_training_losses, load_weight_changes as _load_weight_changes
 
@@ -172,23 +172,23 @@ def main():
 
     # ── Side-by-side plots ───────────────────────────────────────────────────
     print("\nCreating side-by-side distribution plots...")
-    plot_distribution_sidebyside(holdout_returns,
+    plot_distribution_multivariant_sidebyside(holdout_returns,
                                  {'1y finetune': syn_returns_1y, '3m finetune': syn_returns_3m},
                                  title=f"{tl_cfg.TL_TARGET_ASSET}: Distribution Matching (Side-by-Side)",
                                  save_path=os.path.join(sidebyside_dir, 'distribution_comparison_sidebyside.png'))
 
     print("Creating side-by-side ACF plots...")
-    plot_autocorrelation_sidebyside(real_acf, syn_acf_dict,
+    plot_acf_multivariant_sidebyside(real_acf, syn_acf_dict,
                                     title="Autocorrelation Function (Side-by-Side)",
                                     save_path=os.path.join(sidebyside_dir, 'acf_comparison_sidebyside.png'))
 
-    plot_autocorrelation_sidebyside(real_vol_acf, syn_vol_acf_dict,
+    plot_acf_multivariant_sidebyside(real_vol_acf, syn_vol_acf_dict,
                                     title="Volatility Clustering (|Returns| ACF) (Side-by-Side)",
                                     save_path=os.path.join(sidebyside_dir, 'vol_acf_comparison_sidebyside.png'))
 
     print("Creating side-by-side moment plots...")
-    plot_all_moments_sidebyside(results_dict,
-                                save_path=os.path.join(sidebyside_dir, 'moment_comparison_sidebyside'))
+    plot_moment_comparison(results_dict,
+                           save_path=os.path.join(sidebyside_dir, 'moment_comparison_sidebyside.png'))
 
     if c_losses_1y is not None and c_losses_3m is not None:
         plot_training_curves(
