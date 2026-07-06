@@ -1,182 +1,252 @@
-# Transfer Learning Baseline Experiments
+# WGAN-GP Transfer Learning Experiments
 
-Complete infrastructure for WGAN-GP transfer learning baseline experiments.
+Conditional WGAN-GP trained on AAPL (source domain), transferred to META (target domain).
+The central question: can transfer learning techniques close the gap between training with 3 months of data vs 1 year?
 
-## 📁 Structure
+---
+
+## Research Setup
+
+| | Detail |
+|---|---|
+| Source domain | AAPL — 1 year of daily prices |
+| Target domain | META — 1 year (gold standard) + 3 months (limited-data baseline) |
+| Holdout set | META — most recent period, never seen during training |
+| Evaluation | KS statistic, Wasserstein distance, Mean/Std error, ACF MAE, Vol ACF MAE |
+
+**The gap**: 3m finetuning produces significantly worse synthetic distributions than 1y finetuning. Each TL method tries to close this gap using only the 3m target data.
+
+---
+
+## Transfer Learning Methods
+
+### Shallow Freeze (SF)
+Pretrain on AAPL, then freeze the first N generator layers and finetune only the later layers on META 3m. The idea is to preserve source-domain features in the frozen layers while adapting the output layers to the target distribution.
+
+Grid search: 5 freeze depths (`none`, 6, 13, 20, `all-but-last`) × 3 learning rates = 15 configs.
+
+### Progressive Unfreezing (PU)
+Start with all generator layers frozen, then progressively unfreeze layers from the output backwards over several phases. This gives later layers time to adapt before earlier (more general) layers are disturbed.
+
+Grid search: 5 unfreeze step counts (1–5) × 3 learning rates = 15 configs.
+
+### Reinit-Last-K (RK)
+Instead of starting from the pretrained source model, start from the **1y finetuned META model**. Reinitialise the final K Dense layers (resetting their weights), freeze all earlier layers, and finetune only the reinitialised layers on META 3m. The rationale is that the 1y model already knows the target distribution well — RK forces the output layers to re-learn from scratch with 3m data while keeping the earlier layers stable.
+
+Grid search: 5 K values (1–5) × 3 learning rates = 15 configs.
+
+### ADA (Adaptive Data Augmentation)
+Applied as a second stage after finding the best config for each method above. Adds Gaussian noise to the training data during finetuning to regularise against the limited 3m dataset.
+
+---
+
+## Script Structure
+
+Scripts are grouped by method. Each method uses 3 scripts: grid search → ADA sweep → comparison plots.
 
 ```
 experiments/
 ├── configs/
-│   └── tl_config.py              # All hyperparameters and settings
+│   ├── tl_config.py              # All paths, seeds, and shared settings
+│   ├── pretrain_config.py        # WGAN-GP config for source pretraining
+│   └── finetune_3m_config.py     # WGAN-GP config for target finetuning
 ├── utils/
-│   ├── __init__.py
-│   ├── tl_trainer.py             # Transfer learning workflow manager
-│   ├── evaluation.py             # Stylized facts evaluator
-│   └── visualization.py          # Plotting utilities
-├── 02_pretrain_source.py         # Step 1: Pretrain on AAPL (run once)
-├── 03_finetune_1y.py             # Step 2: Finetune on META 1y (gold standard)
-├── 04_finetune_3m.py             # Step 3: Finetune on META 3m (baseline)
-└── 05_compare_baseline.py        # Step 4: Compare all results
+│   ├── tl_trainer.py             # TLTrainer: all training methods live here
+│   ├── evaluation.py             # StylizedFactsEvaluator, WeightChangeAnalyzer
+│   ├── visualization.py          # All plotting functions
+│   └── results_io.py             # load_results, load_training_losses, load_weight_changes
+│
+├── 00_prepare_data.py            # Download prices + compute log-returns
+├── 01_pretrain_source.py         # Pretrain WGAN-GP on AAPL 1y (run once)
+├── 02_finetune_baseline.py       # Finetune on META 1y + 3m (baseline)
+├── 03_inspect_architecture.py    # Print model summary + generate diagrams
+├── 04_evaluate_baseline.py       # Baseline comparison plots
+│
+├── 07_train_sf.py                # SF: grid search → rank → save best eval
+├── 08_train_sf_ada.py            # SF+ADA: sweep → rank → save best eval
+├── 09_compare_sf.py              # SF comparison plots (4 methods)
+│
+├── 14_train_pu.py                # PU: grid search → rank → save best eval
+├── 15_train_pu_ada.py            # PU+ADA: sweep → rank → save best eval
+├── 16_compare_pu.py              # PU comparison plots (4 methods)
+│
+├── 21_train_rk.py                # RK: grid search → rank → save best eval
+├── 22_train_rk_ada.py            # RK+ADA: sweep → rank → save best eval
+└── 23_compare_rk.py              # RK comparison plots (4 methods)
 ```
 
-## 🚀 Quick Start
+---
 
-### Prerequisites
+## How to Run
 
-Ensure you have the required data in `data/raw/prices/`:
-- `AAPL_1y.csv` - Source domain training data
-- `META_1y.csv` - Target domain training data (1 year)
-- `META_3m.csv` - Target domain training data (3 months)
-- `META_holdout.csv` - Test data for evaluation
+All commands are run from the **repo root**, not from `experiments/`.
 
-### Running the Baseline
+### Step 1 — Data + Baseline (run once)
 
 ```bash
-# 1. Source pretraining (run once, ~30-60 min depending on hardware)
-python experiments/02_pretrain_source.py
+# Download AAPL and META prices, compute log-returns
+python experiments/00_prepare_data.py
 
-# 2. Target finetuning - 1y (gold standard)
-python experiments/03_finetune_1y.py
+# Pretrain WGAN-GP on AAPL 1y — takes ~30–60 min, run only once
+python experiments/01_pretrain_source.py
 
-# 3. Target finetuning - 3m (baseline to improve)
-python experiments/04_finetune_3m.py
+# Finetune on META 1y and 3m to establish baselines
+python experiments/02_finetune_baseline.py
 
-# 4. Compare results
-python experiments/05_compare_baseline.py
+# (Optional) Print model architecture and generate architecture diagrams
+python experiments/03_inspect_architecture.py
+
+# Generate baseline comparison plots
+python experiments/04_evaluate_baseline.py
 ```
 
-## 📊 Expected Results
+### Step 2 — Transfer Learning Methods
 
-After running all scripts, you'll have:
+After Step 1 completes, all three method groups can run independently (in parallel if you have multiple GPUs, or sequentially on one).
 
-### Saved Artifacts (`runs/`)
+**Shallow Freeze**
+```bash
+python experiments/07_train_sf.py       # ~2–3 hrs: 15 grid search configs
+python experiments/08_train_sf_ada.py   # ~2–3 hrs: 16 ADA configs
+python experiments/09_compare_sf.py     # fast: loads pre-saved results
+```
+
+**Progressive Unfreezing**
+```bash
+python experiments/14_train_pu.py       # ~2–3 hrs: 15 grid search configs
+python experiments/15_train_pu_ada.py   # ~2–3 hrs: 16 ADA configs
+python experiments/16_compare_pu.py     # fast: loads pre-saved results
+```
+
+**Reinit-Last-K**
+```bash
+python experiments/21_train_rk.py       # ~2–3 hrs: 15 grid search configs
+python experiments/22_train_rk_ada.py   # ~3 hrs: 18 ADA configs
+python experiments/23_compare_rk.py     # fast: loads pre-saved results
+```
+
+### Full end-to-end (sequential)
+
+```bash
+python experiments/00_prepare_data.py
+python experiments/01_pretrain_source.py
+python experiments/02_finetune_baseline.py
+python experiments/04_evaluate_baseline.py
+python experiments/07_train_sf.py && python experiments/08_train_sf_ada.py && python experiments/09_compare_sf.py
+python experiments/14_train_pu.py && python experiments/15_train_pu_ada.py && python experiments/16_compare_pu.py
+python experiments/21_train_rk.py && python experiments/22_train_rk_ada.py && python experiments/23_compare_rk.py
+```
+
+---
+
+## Outputs
+
+Each training script saves the best configuration's full evaluation so the compare scripts can run fast without reloading model weights.
+
 ```
 runs/
-├── source_AAPL_1y/              # Pretrained source weights (reusable)
-│   ├── *_generator.h5
-│   ├── *_critic.h5
-│   ├── *_scaler_x.joblib
-│   ├── *_scaler_y.joblib
-│   └── *_training_losses.png
-├── finetune_META_1y/            # 1y finetuned weights
-└── finetune_META_3m/            # 3m finetuned weights
-```
+├── final_baseline/               # Pretrained source + 1y/3m finetune weights
+├── final_shallow_freeze/         # All 15 SF grid search runs
+├── final_shallow_freeze_ada_noise/
+├── final_progressive_unfreezing/
+├── final_progressive_unfreezing_ada_noise/
+├── final_reinit_k/
+└── final_reinit_k_ada_noise/
 
-### Evaluation Results (`results/`)
-```
 results/
-├── finetune_META_1y/
-│   ├── evaluation_metrics.npz   # All metrics
-│   ├── synthetic_returns.npy    # Generated samples
-│   └── distribution_comparison.png
-└── finetune_META_3m/
-    └── ... (same structure)
+├── final_baseline/
+│   ├── final_finetune_META_1y/   # evaluation_metrics.npz, synthetic_returns.npy
+│   └── final_finetune_META_3m/
+├── final_shallow_freeze/
+│   ├── best_sf/                  # best_config.json, evaluation_metrics.npz, synthetic_returns.npy
+│   └── best_sf_ada/
+├── final_progressive_unfreezing/
+│   ├── best_pu/
+│   └── best_pu_ada/
+└── final_reinit_k/
+    ├── best_rk/
+    └── best_rk_ada/
+
+plots/
+├── final_baseline/
+├── final_shallow_freeze/comparison/
+├── final_progressive_unfreezing/comparison/
+└── final_reinit_k/comparison/
 ```
 
-### Comparison Plots (`plots/baseline_comparison/`)
-```
-plots/baseline_comparison/
-├── distribution_comparison_baseline.png  # Main result (like reference plot)
-├── stylized_facts_comparison.png
-├── acf_comparison.png
-├── vol_acf_comparison.png
-├── moment_comparison.png
-└── baseline_comparison_table.csv
-```
+Each `best_*/` directory contains:
+- `best_config.json` — winning hyperparameters and overall score
+- `evaluation_metrics.npz` — all 6 metrics + ACF arrays
+- `synthetic_returns.npy` — generated returns for the winning config
 
-## 🎯 Baseline Research Goals
+---
 
-This baseline establishes:
+## Evaluation Metrics
 
-1. **Source Pretrained Model**: AAPL 1y → reusable weights
-2. **Gold Standard**: META 1y finetuning → best achievable performance
-3. **The Gap**: META 3m finetuning → poor performance with limited data
-4. **Motivation**: Show 3m << 1y, justifying need for TL techniques
+All metrics are lower-is-better.
 
-### Key Metrics (lower is better)
+| Metric | What it measures | Target |
+|---|---|---|
+| KS Statistic | Distributional distance (Kolmogorov-Smirnov) | < 0.10 |
+| Wasserstein Distance | Earth mover's distance between real and synthetic | < 0.05 |
+| Mean Error | Absolute error in mean log-return | < 0.01 |
+| Std Error | Absolute error in return volatility | < 0.02 |
+| ACF MAE | Mean error in returns autocorrelation across lags | < 0.05 |
+| Vol ACF MAE | Mean error in \|returns\| autocorrelation (volatility clustering) | < 0.05 |
 
-| Metric | 1y (goal) | 3m (baseline) |
-|--------|-----------|---------------|
-| KS Statistic | ~0.03-0.05 | ~0.10-0.15 |
-| Wasserstein | ~0.04-0.06 | ~0.15-0.25 |
+Each training script ranks all grid search configs using a composite score: the average of each metric normalised to its target (capped at 1.0). Lower composite score = better.
 
-**Expected finding**: 3m data produces significantly worse synthetic distributions than 1y.
+---
 
-## 🔬 Future Transfer Learning Experiments
+## Comparison Plots
 
-Once baseline is established, implement TL techniques on **3m data only**:
+Each compare script (`09`, `16`, `23`) produces the same set of plots for its 4 methods:
 
-```
-experiments/
-├── 06_tl_technique_ewc_3m.py         # Elastic Weight Consolidation
-├── 07_tl_technique_lwf_3m.py         # Learning Without Forgetting
-├── 08_tl_technique_progressive_3m.py # Progressive fine-tuning
-└── 09_compare_all_tl.py              # Compare all TL methods
-```
+| Plot | Description |
+|---|---|
+| Distribution overlay | KDE + histogram: all methods vs real returns |
+| Distribution side-by-side | One panel per method, shared axes |
+| ACF overlay | Returns ACF for all methods vs real |
+| Vol ACF overlay | \|Returns\| ACF (volatility clustering) for all methods |
+| ACF side-by-side | One panel per method |
+| Training curves | Critic + generator loss for each method |
+| Weight adaptation bar chart | Avg L2 weight change per method from source |
+| `comparison_table.csv` | All 6 metrics for each method |
 
-Goal: Make 3m + TL approach or match 1y performance.
+Each compare script is self-contained and always shows exactly 4 methods:
 
-## ⚙️ Configuration
+| Script | Methods compared |
+|---|---|
+| `09_compare_sf.py` | 1y Finetune · 3m Finetune · Shallow Freeze · SF+ADA |
+| `16_compare_pu.py` | 1y Finetune · 3m Finetune · Progressive Unfreeze · PU+ADA |
+| `23_compare_rk.py` | 1y Finetune · 3m Finetune · Reinit-K · RK+ADA |
 
-Edit `experiments/configs/tl_config.py` to modify:
+---
 
-- Training iterations: `TL_SOURCE_ITERATIONS`, `TL_FINETUNE_ITERATIONS`
-- Learning rates: `TL_FINETUNE_GENERATOR_LR`, `TL_FINETUNE_CRITIC_LR`
-- Evaluation: `TL_N_EVAL_SAMPLES`, `TL_HISTOGRAM_BINS`
-- Paths: `TL_RUNS_DIR`, `TL_PLOTS_DIR`, `TL_RESULTS_DIR`
+## Configuration
 
-Current settings:
-- Source pretraining: **15,000 iterations**
-- Target finetuning: **7,500 iterations** (both 1y and 3m for fair comparison)
-- Evaluation samples: **10,000** (for smooth distributions)
+All shared settings live in `experiments/configs/tl_config.py`:
+- Asset names, data paths, run/results/plot directories
+- Seeds for reproducibility (`TL_PRETRAIN_SEED`, `TL_FINETUNE_3M_SEED`, `TL_EVAL_SEED`)
+- Evaluation settings (`TL_N_EVAL_SAMPLES`, `TL_HISTOGRAM_BINS`)
 
-## 📈 Evaluation Metrics
+WGAN-GP architecture and training hyperparameters are in `finetune_3m_config.py` (used by all finetuning scripts) and `pretrain_config.py` (used by `01_pretrain_source.py`).
 
-### Distribution Matching
-- **KS Statistic**: Kolmogorov-Smirnov test (how different are distributions?)
-- **Wasserstein Distance**: Earth mover's distance (cost to transform one dist to another)
+---
 
-### Moment Matching  
-- Mean, Std, Skewness, Kurtosis errors
+## Troubleshooting
 
-### Stylized Facts
-- **ACF**: Returns should have ~zero autocorrelation
-- **Volatility Clustering**: |Returns| show high autocorrelation
-- **Heavy Tails**: Financial returns have fat tails
+**`FileNotFoundError: Best SF/PU/RK config not found`**
+The ADA script ran before the grid search script. Run `07_train_sf.py` (or `14`, `21`) first.
 
-Lower values = better match to real data.
+**`Source artifacts not found`**
+Run `01_pretrain_source.py` first. For RK specifically, also run `02_finetune_baseline.py` (RK starts from the 1y finetuned model).
 
-## 🐛 Troubleshooting
+**`Target data not found`**
+Run `00_prepare_data.py` to download and prepare all price data.
 
-### "Source artifacts not found"
-Run `02_pretrain_source.py` first.
+**GPU memory issues**
+Reduce `TL_N_EVAL_SAMPLES` in `tl_config.py`.
 
-### "Target data not found"  
-Ensure data files exist in `data/raw/prices/`.
-
-### "Holdout data not found"
-Add `META_holdout.csv` to evaluate models.
-
-### GPU memory issues
-Reduce `TL_N_EVAL_SAMPLES` or evaluation batch size in `tl_trainer.py`.
-
-## 📝 Notes
-
-- **Source pretraining**: Takes longest (~30-60min), but run only once
-- **Finetuning**: Faster (~15-30min each), reuses source weights
-- **align_distribution=False**: Baseline uses raw generated returns (better for TL research)
-- **Reproducibility**: Fixed seeds in config for reproducible results
-
-## 🎓 For Your Thesis/Paper
-
-Use baseline comparison to:
-1. Show performance degrades significantly with less data (3m vs 1y)
-2. Establish quantitative gap TL needs to close
-3. Provide reference plots (especially distribution comparison)
-4. Justify need for transfer learning approaches
-
-## 📚 References
-
-Evaluation framework adapted from:
-- HMM-WGAN stylized facts analysis
-- Financial time series stylized facts literature
+**Skipping already-trained configs**
+Training scripts check whether a run directory already exists and skip it. Safe to re-run after interruption.
