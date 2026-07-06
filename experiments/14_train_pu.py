@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
 
-from experiments.configs import finetune_3m_config as cfg
+from experiments.configs import pu_config as cfg
 sys.modules['config'] = cfg
 
 from experiments.configs import tl_config as tl_cfg
@@ -76,7 +76,7 @@ def train_config(n_unfreeze_steps, learning_rate, source_artifact_dir, target_tr
             run_name=config_name,
             n_unfreeze_steps=n_unfreeze_steps,
             learning_rate=learning_rate,
-            n_iterations=tl_cfg.PU_N_ITERATIONS,
+            n_iterations=cfg.WGAN_N_ITERATIONS,
         )
         print(f"  ✓ Training complete")
         return {'config_name': config_name, 'n_unfreeze_steps': n_unfreeze_steps,

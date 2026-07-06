@@ -76,11 +76,3 @@ TL_PRETRAIN_SEED = 42
 TL_FINETUNE_1Y_SEED = 43
 TL_FINETUNE_3M_SEED = 44
 TL_EVAL_SEED = 45
-
-# ==================== Method-Specific Iterations ====================
-# Each TL method used a different iteration budget in its source branch.
-# SF used 700 (early-stopping / small-data regime).
-# PU and RK used 7500 (same as 1y finetune) — longer schedule was intentional.
-SF_N_ITERATIONS = 700
-PU_N_ITERATIONS = 7500
-RK_N_ITERATIONS = 7500

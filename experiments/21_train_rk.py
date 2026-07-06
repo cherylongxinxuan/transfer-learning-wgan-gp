@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
 
-from experiments.configs import finetune_3m_config as cfg
+from experiments.configs import rk_config as cfg
 sys.modules['config'] = cfg
 
 from experiments.configs import tl_config as tl_cfg
@@ -80,7 +80,7 @@ def train_config(k, gen_lr, source_artifact_dir, target_data, config_idx, total_
             target_data=target_data,
             artifact_dir=run_artifact_dir,
             run_name=run_name,
-            n_iterations=tl_cfg.RK_N_ITERATIONS,
+            n_iterations=cfg.WGAN_N_ITERATIONS,
             gen_lr=gen_lr,
             crit_lr=cfg.WGAN_CRITIC_LR,
             k=k,

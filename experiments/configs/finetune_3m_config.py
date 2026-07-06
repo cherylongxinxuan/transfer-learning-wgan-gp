@@ -21,7 +21,7 @@ from config import *
 # Override WGAN parameters for 3m finetuning (short dataset)
 WGAN_WINDOW_SIZE = 20       # Reduced for limited data (63 log returns)
 HORIZON = 5                 # Standard 5-day horizon
-WGAN_N_ITERATIONS = 700    # Finetuning schedule (reduced for small dataset / early stopping)
+WGAN_N_ITERATIONS = 7500    # Finetuning schedule (same as 1y)
 WGAN_BATCH_SIZE = 16        # Reduced to fit dataset (~39 samples)
 
 # Extra gentle finetuning for limited data

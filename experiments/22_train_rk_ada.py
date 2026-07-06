@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
 
-from experiments.configs import finetune_3m_config as cfg
+from experiments.configs import rk_config as cfg
 sys.modules['config'] = cfg
 
 from experiments.configs import tl_config as tl_cfg
@@ -118,7 +118,7 @@ def train_ada_config(trainer, run_name, target_data, ada_p, ada_noise):
             target_data=target_data,
             artifact_dir=artifact_dir,
             run_name=run_name,
-            n_iterations=tl_cfg.RK_N_ITERATIONS,
+            n_iterations=cfg.WGAN_N_ITERATIONS,
             gen_lr=BEST_LR,
             crit_lr=cfg.WGAN_CRITIC_LR,
             k=BEST_K,
