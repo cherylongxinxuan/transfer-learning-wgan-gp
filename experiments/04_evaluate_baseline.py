@@ -64,7 +64,7 @@ def main():
                 "Please run 02_finetune_baseline.py first."
             )
 
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
     trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
     holdout_prices = trainer.load_price_data(holdout_path)
     holdout_returns = np.diff(np.log(holdout_prices))

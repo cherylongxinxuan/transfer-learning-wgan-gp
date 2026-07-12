@@ -72,7 +72,7 @@ def finetune_and_evaluate(period: str, cfg, seed: int, run_name: str, train_data
     )
 
     # Evaluation
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
     if not os.path.exists(holdout_path):
         print(f"  ⚠ Holdout not found: {holdout_path} — skipping evaluation")
         return
@@ -122,7 +122,7 @@ def main():
         cfg=cfg_1y,
         seed=tl_cfg.TL_FINETUNE_1Y_SEED,
         run_name=tl_cfg.TL_FINETUNE_1Y_RUN_NAME,
-        train_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_1y.csv',
+        train_data_path=tl_cfg.TARGET_1Y_PATH,
     )
 
     finetune_and_evaluate(
@@ -130,7 +130,7 @@ def main():
         cfg=cfg_3m,
         seed=tl_cfg.TL_FINETUNE_3M_SEED,
         run_name=tl_cfg.TL_FINETUNE_3M_RUN_NAME,
-        train_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv',
+        train_data_path=tl_cfg.TARGET_3M_PATH,
     )
 
     print("\n" + "="*70)

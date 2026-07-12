@@ -81,7 +81,7 @@ def train_ada_config(trainer, run_name, ada_p, ada_noise):
         trainer.finetune_target_shallow_freeze(
             source_artifact_dir=os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME),
             source_run_name=tl_cfg.TL_SOURCE_RUN_NAME,
-            target_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv',
+            target_data_path=tl_cfg.TARGET_3M_PATH,
             artifact_dir=artifact_dir,
             run_name=run_name,
             freeze_mode=FREEZE_MODE,
@@ -118,7 +118,7 @@ def evaluate_all_ada_runs(holdout_path):
             holdout_prices = trainer.load_price_data(holdout_path)
             holdout_returns = np.diff(np.log(holdout_prices))
             train_prices = trainer.load_price_data(
-                f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
+                tl_cfg.TARGET_3M_PATH
             )
             syn_returns = trainer.generate_samples(
                 context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
@@ -168,7 +168,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
 
     holdout_prices = trainer.load_price_data(holdout_path)
     holdout_returns = np.diff(np.log(holdout_prices))
-    train_prices = trainer.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    train_prices = trainer.load_price_data(tl_cfg.TARGET_3M_PATH)
     syn_returns = trainer.generate_samples(
         context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
     )
@@ -210,7 +210,7 @@ def main():
     print(f"\nFixed hyperparams: freeze_mode={FREEZE_MODE}, lr={LEARNING_RATE:.0e}")
     print(f"ADA sweep: {len(ADA_CONFIGS)} (ada_p, ada_noise) combinations\n")
 
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
     os.makedirs(tl_cfg.SF_ADA_RUNS_DIR, exist_ok=True)
 
     # ── Step 1: ADA sweep training ───────────────────────────────────────────

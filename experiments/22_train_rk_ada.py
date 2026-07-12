@@ -146,7 +146,7 @@ def evaluate_all_ada_runs(holdout_path):
             holdout_prices  = trainer.load_price_data(holdout_path)
             holdout_returns = np.diff(np.log(holdout_prices))
             train_prices    = trainer.load_price_data(
-                f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
+                tl_cfg.TARGET_3M_PATH
             )
             syn_returns = trainer.generate_samples(
                 context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
@@ -200,7 +200,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
 
     holdout_prices  = trainer.load_price_data(holdout_path)
     holdout_returns = np.diff(np.log(holdout_prices))
-    train_prices    = trainer.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    train_prices    = trainer.load_price_data(tl_cfg.TARGET_3M_PATH)
     syn_returns     = trainer.generate_samples(
         context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
     )
@@ -243,12 +243,12 @@ def main():
     print(f"\nFixed RK hyperparams: K={BEST_K}, lr={BEST_LR:.0e}")
     print(f"ADA sweep: {len(ADA_P_VALUES) * len(ADA_NOISE_VALUES)} (ada_p, ada_noise) combinations\n")
 
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
     os.makedirs(tl_cfg.RK_ADA_RUNS_DIR, exist_ok=True)
 
     # Pre-load target prices
     trainer_tmp = TLTrainer(seed=tl_cfg.TL_FINETUNE_3M_SEED)
-    target_data = trainer_tmp.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    target_data = trainer_tmp.load_price_data(tl_cfg.TARGET_3M_PATH)
 
     # ── Step 1: ADA sweep training ───────────────────────────────────────────
     print("="*90)
@@ -348,6 +348,14 @@ def main():
             'n_seeds':       len(SEEDS),
             'overall_score_mean_across_seeds': float(best_agg['overall_score_mean']),
             'overall_score_std_across_seeds':  float(best_agg['overall_score_std']) if not np.isnan(best_agg['overall_score_std']) else 0.0,
+            'metrics': {
+                'ks':          float(best_display['ks_statistic']),
+                'wasserstein': float(best_display['wasserstein_distance']),
+                'mean_error':  float(best_display['mean_error']),
+                'std_error':   float(best_display['std_error']),
+                'acf_mae':     float(best_display['acf_mae']),
+                'vol_acf_mae': float(best_display['vol_acf_mae']),
+            },
         }, f, indent=2)
     print(f"\n✓ Rankings saved to: {rankings_csv}")
     print(f"✓ Best ADA config saved to: {best_json}")

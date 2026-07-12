@@ -14,6 +14,8 @@ Outputs:
 """
 
 from __future__ import annotations
+import argparse
+import sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -22,6 +24,9 @@ try:
     import yfinance as yf
 except ImportError as e:
     raise SystemExit("Missing dependency: yfinance. Install with: pip install yfinance") from e
+
+sys.path.append(str(Path(__file__).parent.parent))
+from experiments.configs.episodes import EPISODES, get_episode, episode_price_path
 
 
 RAW_DIR = Path("data/raw/prices")
@@ -109,6 +114,50 @@ def download_all():
     print(f"\n✓ All prices saved to: {RAW_DIR}\n")
 
 
+def download_episode(episode) -> None:
+    """Download all price windows for one Expansion-1 episode (see
+    experiments/configs/episodes.py). Episode 0 is the original study and
+    should use download_all() instead, not this function -- calling this
+    for episode 0 would still work but is redundant with existing data.
+
+    Downloads exactly the same 6 windows as download_all() (source 1y,
+    target 1y/9m/6m/3m, target holdout), just anchored at the episode's
+    dates and written to the episode's namespaced path
+    (data/raw/prices/episode_{id}_{slug}/...) instead of the flat
+    data/raw/prices/ used by the original study.
+    """
+    src, tgt = episode.source_asset, episode.target_asset
+
+    # 9m/6m start dates aren't part of the Episode dataclass (Expansion 1
+    # only needs 1y/3m), but keep them derivable for parity with
+    # download_all() in case a future expansion wants them.
+    def _months_before(date_str: str, months: int) -> str:
+        y, m, d = (int(x) for x in date_str.split('-'))
+        m -= months
+        while m <= 0:
+            m += 12
+            y -= 1
+        return f"{y:04d}-{m:02d}-{d:02d}"
+
+    jobs = [
+        (src, episode.source_start, episode.split, Path(episode_price_path(episode, src, '1y'))),
+        (tgt, episode.target_1y_start, episode.split, Path(episode_price_path(episode, tgt, '1y'))),
+        (tgt, _months_before(episode.split, 9), episode.split, Path(episode_price_path(episode, tgt, '9m'))),
+        (tgt, _months_before(episode.split, 6), episode.split, Path(episode_price_path(episode, tgt, '6m'))),
+        (tgt, episode.target_3m_start, episode.split, Path(episode_price_path(episode, tgt, '3m'))),
+        (tgt, episode.split, episode.holdout_end, Path(episode_price_path(episode, tgt, 'holdout'))),
+    ]
+
+    print("\n" + "="*60)
+    print(f"DOWNLOADING PRICES: Episode {episode.id} ({episode.label})")
+    print("="*60 + "\n")
+
+    for ticker, start, end, out_path in jobs:
+        download_window(ticker, start, end, out_path)
+
+    print(f"\n✓ Episode {episode.id} prices saved to: {out_path.parent}\n")
+
+
 # ─────────────────────────────────────────────
 # Log-return conversion
 # ─────────────────────────────────────────────
@@ -159,8 +208,33 @@ def compute_logrets():
 
 
 def main():
-    download_all()
-    compute_logrets()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--episode", type=int, default=None,
+        help=(
+            "Download one Expansion-1 episode by id (see "
+            "experiments/configs/episodes.py) instead of the original "
+            "study window. Omit to keep the default behaviour (episode 0, "
+            "downloaded via download_all() + compute_logrets(), unchanged)."
+        ),
+    )
+    args = parser.parse_args()
+
+    if args.episode is None:
+        download_all()
+        compute_logrets()
+    elif args.episode == 0:
+        print("Episode 0 is the original study window — already downloaded "
+              "via download_all(). Re-running that instead of a namespaced "
+              "episode download.")
+        download_all()
+        compute_logrets()
+    else:
+        episode = get_episode(args.episode)
+        download_episode(episode)
+        print(f"\nNote: log-return conversion is skipped for namespaced episodes "
+              f"(the trainer recomputes log-returns from raw prices directly; "
+              f"see src/environments.py::WGANSimulator.train()).")
 
     print("="*60)
     print("DATA PREPARATION COMPLETE")

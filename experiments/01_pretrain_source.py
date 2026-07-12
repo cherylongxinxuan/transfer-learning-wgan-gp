@@ -39,7 +39,7 @@ def main():
 
     trainer = TLTrainer(seed=tl_cfg.TL_PRETRAIN_SEED)
 
-    source_data_path = f'data/raw/prices/{tl_cfg.TL_SOURCE_ASSET}_{tl_cfg.TL_SOURCE_PERIOD}.csv'
+    source_data_path = tl_cfg.SOURCE_1Y_PATH
     print(f"Loading source data from: {source_data_path}")
 
     if not os.path.exists(source_data_path):

@@ -104,7 +104,7 @@ def evaluate_all_runs(holdout_path):
             holdout_returns = np.diff(np.log(holdout_prices))
 
             train_prices = trainer.load_price_data(
-                f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
+                tl_cfg.TARGET_3M_PATH
             )
             syn_returns = trainer.generate_samples(
                 context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
@@ -162,7 +162,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
 
     holdout_prices = trainer.load_price_data(holdout_path)
     holdout_returns = np.diff(np.log(holdout_prices))
-    train_prices = trainer.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    train_prices = trainer.load_price_data(tl_cfg.TARGET_3M_PATH)
 
     syn_returns = trainer.generate_samples(
         context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
@@ -203,8 +203,8 @@ def main():
     print("="*90 + "\n")
 
     source_artifact_dir = os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME)
-    target_train_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    target_train_path = tl_cfg.TARGET_3M_PATH
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
 
     if not os.path.exists(source_artifact_dir):
         raise FileNotFoundError(f"Source artifacts not found: {source_artifact_dir}")

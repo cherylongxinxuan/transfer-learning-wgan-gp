@@ -76,3 +76,56 @@ TL_PRETRAIN_SEED = 42
 TL_FINETUNE_1Y_SEED = 43
 TL_FINETUNE_3M_SEED = 44
 TL_EVAL_SEED = 45
+
+# ==================== Data File Paths ====================
+# Defaults to the original study's flat data/raw/prices/ layout. Overridden
+# below when EPISODE_ID selects a non-zero Expansion-1 episode.
+SOURCE_1Y_PATH      = f'data/raw/prices/{TL_SOURCE_ASSET}_{TL_SOURCE_PERIOD}.csv'
+TARGET_1Y_PATH      = f'data/raw/prices/{TL_TARGET_ASSET}_1y.csv'
+TARGET_3M_PATH      = f'data/raw/prices/{TL_TARGET_ASSET}_3m.csv'
+TARGET_HOLDOUT_PATH = f'data/raw/prices/{TL_TARGET_ASSET}_holdout.csv'
+
+# ==================== Episode Override (Expansion 1) ====================
+# Set EPISODE_ID=<n> in the environment before running 01/02/07/08/14/15/
+# 21/22_*.py to redirect every *_RUNS_DIR/*_RESULTS_DIR/*_PLOTS_DIR and the
+# target data paths above to that episode's namespaced location (see
+# experiments/configs/episodes.py) instead of the original study's.
+# EPISODE_ID=0 or unset leaves everything exactly as the original study —
+# no behaviour change, matching how these scripts worked before Expansion 1.
+import os as _os
+_episode_id_str = _os.environ.get('EPISODE_ID')
+if _episode_id_str is not None and int(_episode_id_str) != 0:
+    from experiments.configs.episodes import (
+        get_episode, episode_runs_dir, episode_results_dir,
+        episode_plots_dir, episode_price_path,
+    )
+    _ep = get_episode(int(_episode_id_str))
+
+    BASELINE_RUNS_DIR    = episode_runs_dir(_ep, 'final_baseline')
+    BASELINE_PLOTS_DIR   = episode_plots_dir(_ep, 'final_baseline')
+    BASELINE_RESULTS_DIR = episode_results_dir(_ep, 'final_baseline')
+
+    SF_RUNS_DIR    = episode_runs_dir(_ep, 'final_shallow_freeze')
+    SF_PLOTS_DIR   = episode_plots_dir(_ep, 'final_shallow_freeze')
+    SF_RESULTS_DIR = episode_results_dir(_ep, 'final_shallow_freeze')
+
+    SF_ADA_RUNS_DIR  = episode_runs_dir(_ep, 'final_shallow_freeze_ada_noise')
+    SF_ADA_PLOTS_DIR = episode_plots_dir(_ep, 'final_shallow_freeze_ada_noise')
+
+    PU_RUNS_DIR    = episode_runs_dir(_ep, 'final_progressive_unfreezing')
+    PU_PLOTS_DIR   = episode_plots_dir(_ep, 'final_progressive_unfreezing')
+    PU_RESULTS_DIR = episode_results_dir(_ep, 'final_progressive_unfreezing')
+
+    PU_ADA_RUNS_DIR = episode_runs_dir(_ep, 'final_progressive_unfreezing_ada_noise')
+
+    RK_RUNS_DIR    = episode_runs_dir(_ep, 'final_reinit_k')
+    RK_PLOTS_DIR   = episode_plots_dir(_ep, 'final_reinit_k')
+    RK_RESULTS_DIR = episode_results_dir(_ep, 'final_reinit_k')
+
+    RK_ADA_RUNS_DIR    = episode_runs_dir(_ep, 'final_reinit_k_ada_noise')
+    RK_ADA_RESULTS_DIR = episode_results_dir(_ep, 'final_reinit_k_ada_noise')
+
+    SOURCE_1Y_PATH      = episode_price_path(_ep, _ep.source_asset, '1y')
+    TARGET_1Y_PATH      = episode_price_path(_ep, _ep.target_asset, '1y')
+    TARGET_3M_PATH      = episode_price_path(_ep, _ep.target_asset, '3m')
+    TARGET_HOLDOUT_PATH = episode_price_path(_ep, _ep.target_asset, 'holdout')

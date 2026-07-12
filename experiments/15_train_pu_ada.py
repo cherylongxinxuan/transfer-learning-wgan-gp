@@ -88,7 +88,7 @@ def train_ada_config(trainer, run_name, ada_p, ada_noise):
         trainer.finetune_target_progressive_unfreezing(
             source_artifact_dir=os.path.join(tl_cfg.BASELINE_RUNS_DIR, tl_cfg.TL_SOURCE_RUN_NAME),
             source_run_name=tl_cfg.TL_SOURCE_RUN_NAME,
-            target_data_path=f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv',
+            target_data_path=tl_cfg.TARGET_3M_PATH,
             artifact_dir=artifact_dir,
             run_name=run_name,
             n_unfreeze_steps=N_UNFREEZE_STEPS,
@@ -125,7 +125,7 @@ def evaluate_all_ada_runs(holdout_path):
             holdout_prices  = trainer.load_price_data(holdout_path)
             holdout_returns = np.diff(np.log(holdout_prices))
             train_prices    = trainer.load_price_data(
-                f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv'
+                tl_cfg.TARGET_3M_PATH
             )
             syn_returns = trainer.generate_samples(
                 context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
@@ -182,7 +182,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
 
     holdout_prices  = trainer.load_price_data(holdout_path)
     holdout_returns = np.diff(np.log(holdout_prices))
-    train_prices    = trainer.load_price_data(f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_3m.csv')
+    train_prices    = trainer.load_price_data(tl_cfg.TARGET_3M_PATH)
     syn_returns     = trainer.generate_samples(
         context_prices=train_prices, n_samples=tl_cfg.TL_N_EVAL_SAMPLES
     )
@@ -225,7 +225,7 @@ def main():
     print(f"\nFixed PU hyperparams: n_unfreeze_steps={N_UNFREEZE_STEPS}, lr={LEARNING_RATE:.0e}")
     print(f"ADA sweep: {len(ADA_CONFIGS)} (ada_p, ada_noise) combinations\n")
 
-    holdout_path = f'data/raw/prices/{tl_cfg.TL_TARGET_ASSET}_holdout.csv'
+    holdout_path = tl_cfg.TARGET_HOLDOUT_PATH
     os.makedirs(tl_cfg.PU_ADA_RUNS_DIR, exist_ok=True)
 
     # ── Step 1: ADA sweep training ───────────────────────────────────────────
@@ -322,6 +322,14 @@ def main():
         'n_seeds':          len(SEEDS),
         'overall_score_mean_across_seeds': float(best_agg['overall_score_mean']),
         'overall_score_std_across_seeds':  float(best_agg['overall_score_std']) if not np.isnan(best_agg['overall_score_std']) else 0.0,
+        'metrics': {
+            'ks':          float(best_display['ks_statistic']),
+            'wasserstein': float(best_display['wasserstein_distance']),
+            'mean_error':  float(best_display['mean_error']),
+            'std_error':   float(best_display['std_error']),
+            'acf_mae':     float(best_display['acf_mae']),
+            'vol_acf_mae': float(best_display['vol_acf_mae']),
+        },
     }
     best_json = os.path.join(experiment_dir, 'best_pu_ada_configuration.json')
     with open(best_json, 'w') as f:
