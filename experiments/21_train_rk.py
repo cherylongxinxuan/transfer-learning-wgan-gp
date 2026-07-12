@@ -31,49 +31,55 @@ import pandas as pd
 from itertools import product
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
+from experiments.utils.scoring import METRIC_TARGETS, compute_score
 
 
 # ─────────────────────────────────────────────
-# Scoring
+# Seeds
 # ─────────────────────────────────────────────
-
-METRIC_TARGETS = {
-    'ks_statistic':         0.1,
-    'wasserstein_distance': 0.05,
-    'mean_error':           0.01,
-    'std_error':            0.02,
-    'acf_mae':              0.05,
-    'vol_acf_mae':          0.05,
-}
+# Single-element by default so run_name/artifact paths are IDENTICAL to before
+# (no seed suffix) and existing results stay valid. Pass multiple seeds to get
+# seed-averaged rankings — needed once results are compared across episodes.
+SEEDS = [tl_cfg.TL_FINETUNE_3M_SEED]
 
 
-def compute_score(metrics: dict) -> float:
-    scores = [
-        min(metrics.get(k, float('inf')) / t, 1.0)
-        for k, t in METRIC_TARGETS.items()
-        if not np.isnan(metrics.get(k, float('nan')))
-    ]
-    return float(np.mean(scores)) if scores else float('inf')
+def _run_name(k, gen_lr, seed=None):
+    base = f"rk_k{k}_lr{gen_lr:.2e}".replace("+", "").replace(".", "_")
+    if len(SEEDS) > 1:
+        seed = seed if seed is not None else tl_cfg.TL_FINETUNE_3M_SEED
+        base = f"{base}_seed{seed}"
+    return base
 
 
-def _run_name(k, gen_lr):
-    return f"rk_k{k}_lr{gen_lr:.2e}".replace("+", "").replace(".", "_")
+LEARNING_RATES = [1e-5, 5e-5, 1e-4]
+
+
+def _parse_lr_from_run_name(run_name):
+    """RK run names encode LR as e.g. 'lr1_00e-05' (dots replaced with '_'),
+    which isn't losslessly invertible by string parsing alone — match against
+    the known grid instead."""
+    for lr in LEARNING_RATES:
+        token = f"lr{lr:.2e}".replace("+", "").replace(".", "_")
+        if token in run_name:
+            return lr
+    return float('nan')
 
 
 # ─────────────────────────────────────────────
 # Grid search training
 # ─────────────────────────────────────────────
 
-def train_config(k, gen_lr, source_artifact_dir, target_data, config_idx, total_configs):
-    run_name         = _run_name(k, gen_lr)
+def train_config(k, gen_lr, source_artifact_dir, target_data, config_idx, total_configs, seed=None):
+    seed              = seed if seed is not None else tl_cfg.TL_FINETUNE_3M_SEED
+    run_name          = _run_name(k, gen_lr, seed=seed)
     run_artifact_dir = os.path.join(tl_cfg.RK_RUNS_DIR, run_name)
     os.makedirs(run_artifact_dir, exist_ok=True)
 
     print(f"\n[{config_idx}/{total_configs}] Training: {run_name}")
-    print(f"  K={k}, LR={gen_lr:.0e}")
+    print(f"  K={k}, LR={gen_lr:.0e}, seed={seed}")
 
     try:
-        trainer = TLTrainer(seed=tl_cfg.TL_FINETUNE_3M_SEED)
+        trainer = TLTrainer(seed=seed)
         trainer.finetune_target_reinit_last_k(
             source_artifact_dir=source_artifact_dir,
             source_run_name=tl_cfg.TL_FINETUNE_1Y_RUN_NAME,
@@ -87,10 +93,10 @@ def train_config(k, gen_lr, source_artifact_dir, target_data, config_idx, total_
             use_ada=False,
         )
         print(f"  ✓ Training complete")
-        return {'run_name': run_name, 'k': k, 'learning_rate': gen_lr, 'status': 'success'}
+        return {'run_name': run_name, 'k': k, 'learning_rate': gen_lr, 'seed': seed, 'status': 'success'}
     except Exception as e:
         print(f"  ✗ Failed: {e}")
-        return {'run_name': run_name, 'k': k, 'learning_rate': gen_lr, 'status': f'failed: {e}'}
+        return {'run_name': run_name, 'k': k, 'learning_rate': gen_lr, 'seed': seed, 'status': f'failed: {e}'}
 
 
 # ─────────────────────────────────────────────
@@ -124,13 +130,17 @@ def evaluate_all_runs(holdout_path):
             evaluator = StylizedFactsEvaluator()
             metrics   = evaluator.evaluate_all(holdout_returns, syn_returns)
 
-            # Parse k and lr from run name: rk_k{k}_lr{lr_formatted}
+            # Parse k, lr, seed from run name: rk_k{k}_lr{lr_formatted}[_seed{s}]
             parts = run_name.split('_')
             k_val = int(parts[1][1:])  # 'k2' → 2
+            lr_val = _parse_lr_from_run_name(run_name)
+            seed = int(run_name.split('seed')[1]) if 'seed' in run_name else tl_cfg.TL_FINETUNE_3M_SEED
 
             results.append({
                 'run_name':             run_name,
                 'k':                    k_val,
+                'learning_rate':        lr_val,
+                'seed':                 seed,
                 'ks_statistic':         metrics.get('ks_statistic', np.nan),
                 'wasserstein_distance': metrics.get('wasserstein_distance', np.nan),
                 'mean_error':           metrics.get('mean_error', np.nan),
@@ -183,6 +193,8 @@ def save_best_eval(best_row: dict, holdout_path: str):
         'run_name':      run_name,
         'runs_dir':      tl_cfg.RK_RUNS_DIR,
         'k':             best_row['k'],
+        'learning_rate': best_row.get('learning_rate'),
+        'seed':          best_row.get('seed'),
         'overall_score': best_row['overall_score'],
     }
     with open(os.path.join(out_dir, 'best_config.json'), 'w') as f:
@@ -223,26 +235,31 @@ def main():
 
     # ── Step 1: Grid search ──────────────────────────────────────────────────
     k_values       = [1, 2, 3, 4, 5]
-    learning_rates = [1e-5, 5e-5, 1e-4]
+    learning_rates = LEARNING_RATES
     total_configs  = len(k_values) * len(learning_rates)
+    total_runs     = total_configs * len(SEEDS)
 
-    print(f"Grid search: {len(k_values)} K values × {len(learning_rates)} LRs = {total_configs} configs\n")
+    print(f"Grid search: {len(k_values)} K values × {len(learning_rates)} LRs "
+          f"× {len(SEEDS)} seed(s) = {total_runs} runs\n")
     print("="*90)
     print("STEP 1: TRAINING ALL CONFIGURATIONS")
     print("="*90)
 
     train_results = []
-    for i, (k, lr) in enumerate(product(k_values, learning_rates), 1):
-        train_results.append(
-            train_config(k, lr, source_artifact_dir, target_data, i, total_configs)
-        )
+    i = 0
+    for seed in SEEDS:
+        for k, lr in product(k_values, learning_rates):
+            i += 1
+            train_results.append(
+                train_config(k, lr, source_artifact_dir, target_data, i, total_runs, seed=seed)
+            )
 
     log_df   = pd.DataFrame(train_results)
     log_file = os.path.join(tl_cfg.RK_RUNS_DIR, 'training_log.csv')
     log_df.to_csv(log_file, index=False)
 
     successful = (log_df['status'] == 'success').sum()
-    print(f"\n✓ {successful}/{total_configs} configs trained. Log: {log_file}\n")
+    print(f"\n✓ {successful}/{total_runs} runs trained. Log: {log_file}\n")
 
     # ── Step 2: Ranking ──────────────────────────────────────────────────────
     print("="*90)
@@ -256,7 +273,7 @@ def main():
         r_display = {k: v for k, v in r.items() if k != '_syn_returns'}
         r['overall_score'] = compute_score(r_display)
 
-    display_cols = ['run_name', 'k',
+    display_cols = ['run_name', 'k', 'learning_rate', 'seed',
                     'ks_statistic', 'wasserstein_distance', 'mean_error',
                     'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
     display_rows = [{k: r[k] for k in display_cols} for r in eval_results]
@@ -269,7 +286,29 @@ def main():
     results_df.to_csv(rankings_csv, index=False)
     print(results_df.to_string(index=False))
 
-    best_display = results_df.iloc[0]
+    # ── Step 2b: seed-averaged ranking (selection basis when len(SEEDS) > 1) ──
+    metric_cols = ['ks_statistic', 'wasserstein_distance', 'mean_error',
+                   'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
+    agg_df = (
+        results_df.groupby(['k', 'learning_rate'])[metric_cols]
+        .agg(['mean', 'std'])
+    )
+    agg_df.columns = ['_'.join(c) for c in agg_df.columns]
+    agg_df = agg_df.reset_index().sort_values('overall_score_mean')
+    agg_csv = os.path.join(experiment_dir, 'rk_rankings_seed_averaged.csv')
+    agg_df.to_csv(agg_csv, index=False)
+    if len(SEEDS) > 1:
+        print(f"\nSeed-averaged rankings (n_seeds={len(SEEDS)}):")
+        print(agg_df.to_string(index=False))
+
+    best_agg = agg_df.iloc[0]
+    winning_group = results_df[
+        (results_df['k'] == best_agg['k']) &
+        (results_df['learning_rate'] == best_agg['learning_rate'])
+    ]
+    best_display = winning_group.iloc[
+        (winning_group['overall_score'] - best_agg['overall_score_mean']).abs().argsort().iloc[0]
+    ]
     best_k       = int(best_display['k'])
     best_run     = best_display['run_name']
 
@@ -286,7 +325,11 @@ def main():
         'model':         f"RK (K={best_k})",
         'run_name':      best_run,
         'k':             best_k,
+        'learning_rate': float(best_display['learning_rate']),
         'overall_score': float(best_display['overall_score']),
+        'n_seeds':       len(SEEDS),
+        'overall_score_mean_across_seeds': float(best_agg['overall_score_mean']),
+        'overall_score_std_across_seeds':  float(best_agg['overall_score_std']) if not np.isnan(best_agg['overall_score_std']) else 0.0,
         'metrics': {
             'ks':          float(best_display['ks_statistic']),
             'wasserstein': float(best_display['wasserstein_distance']),

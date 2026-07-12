@@ -33,6 +33,15 @@ import numpy as np
 import pandas as pd
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
+from experiments.utils.scoring import METRIC_TARGETS, compute_score
+
+# Single-element by default so run_name/artifact paths are IDENTICAL to before
+# (no seed suffix) and existing results stay valid.
+SEEDS = [tl_cfg.TL_FINETUNE_3M_SEED]
+
+
+def _seed_suffix(seed):
+    return f"_seed{seed}" if len(SEEDS) > 1 else ""
 
 
 def _load_best_sf_config() -> dict:
@@ -59,25 +68,6 @@ ADA_CONFIGS = [
     (0.5, 0.1),  (0.5, 0.2),
     (0.8, 0.1),  (0.8, 0.2),
 ]
-
-METRIC_TARGETS = {
-    'ks_statistic':         0.1,
-    'wasserstein_distance': 0.05,
-    'mean_error':           0.01,
-    'std_error':            0.02,
-    'acf_mae':              0.05,
-    'vol_acf_mae':          0.05,
-}
-
-
-def compute_score(metrics: dict) -> float:
-    scores = [
-        min(metrics.get(k, float('inf')) / t, 1.0)
-        for k, t in METRIC_TARGETS.items()
-        if not np.isnan(metrics.get(k, float('nan')))
-    ]
-    return float(np.mean(scores)) if scores else float('inf')
-
 
 # ─────────────────────────────────────────────
 # ADA sweep training
@@ -137,15 +127,17 @@ def evaluate_all_ada_runs(holdout_path):
             evaluator = StylizedFactsEvaluator()
             metrics = evaluator.evaluate_all(holdout_returns, syn_returns)
 
-            # Parse ada_p and ada_noise from run_name: ada_p{p}_noise{noise}
+            # Parse ada_p, ada_noise, seed from run_name: ada_p{p}_noise{noise}[_seed{s}]
             parts = run_name.split('_')
             ada_p    = float(parts[1].replace('p', ''))
             ada_noise = float(parts[2].replace('noise', ''))
+            seed = int(run_name.split('seed')[1]) if 'seed' in run_name else tl_cfg.TL_FINETUNE_3M_SEED
 
             results.append({
                 'run_name':            run_name,
                 'ada_p':               ada_p,
                 'ada_noise':           ada_noise,
+                'seed':                seed,
                 'ks_statistic':        metrics.get('ks_statistic', np.nan),
                 'wasserstein_distance': metrics.get('wasserstein_distance', np.nan),
                 'mean_error':          metrics.get('mean_error', np.nan),
@@ -197,6 +189,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
         'runs_dir':      tl_cfg.SF_ADA_RUNS_DIR,
         'ada_p':         best_row['ada_p'],
         'ada_noise':     best_row['ada_noise'],
+        'seed':          best_row.get('seed'),
         'overall_score': best_row['overall_score'],
     }
     with open(os.path.join(out_dir, 'best_config.json'), 'w') as f:
@@ -226,21 +219,24 @@ def main():
     print("="*90 + "\n")
 
     summary_path = os.path.join(tl_cfg.SF_ADA_RUNS_DIR, 'ada_sweep_summary.csv')
-    fieldnames = ['run_name', 'ada_p', 'ada_noise', 'status', 'error']
+    fieldnames = ['run_name', 'ada_p', 'ada_noise', 'seed', 'status', 'error']
 
-    trainer = TLTrainer(seed=tl_cfg.TL_FINETUNE_3M_SEED)
-
+    total_runs = len(ADA_CONFIGS) * len(SEEDS)
     with open(summary_path, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
-        for i, (ada_p, ada_noise) in enumerate(ADA_CONFIGS, 1):
-            run_name = f'ada_p{ada_p:g}_noise{ada_noise:g}'
-            print(f"[{i}/{len(ADA_CONFIGS)}] {run_name} (p={ada_p}, noise={ada_noise})")
-            res = train_ada_config(trainer, run_name, ada_p, ada_noise)
-            writer.writerow({'run_name': run_name, 'ada_p': ada_p,
-                             'ada_noise': ada_noise, **res})
-            f.flush()
-            print(f"  {'✓' if res['status'] == 'success' else '✗'} {res['status']}\n")
+        i = 0
+        for seed in SEEDS:
+            trainer = TLTrainer(seed=seed)
+            for ada_p, ada_noise in ADA_CONFIGS:
+                i += 1
+                run_name = f'ada_p{ada_p:g}_noise{ada_noise:g}{_seed_suffix(seed)}'
+                print(f"[{i}/{total_runs}] {run_name} (p={ada_p}, noise={ada_noise}, seed={seed})")
+                res = train_ada_config(trainer, run_name, ada_p, ada_noise)
+                writer.writerow({'run_name': run_name, 'ada_p': ada_p,
+                                 'ada_noise': ada_noise, 'seed': seed, **res})
+                f.flush()
+                print(f"  {'✓' if res['status'] == 'success' else '✗'} {res['status']}\n")
 
     print(f"✓ Sweep summary saved to: {summary_path}\n")
 
@@ -255,7 +251,7 @@ def main():
     for r in eval_results:
         r['overall_score'] = compute_score(r)
 
-    display_cols = ['run_name', 'ada_p', 'ada_noise',
+    display_cols = ['run_name', 'ada_p', 'ada_noise', 'seed',
                     'ks_statistic', 'wasserstein_distance', 'mean_error',
                     'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
     results_df = pd.DataFrame([{k: r[k] for k in display_cols} for r in eval_results])
@@ -271,7 +267,29 @@ def main():
     pd.set_option('display.width', 150)
     print(results_df.to_string(index=False))
 
-    best_display = results_df.iloc[0]
+    # ── Step 2b: seed-averaged ranking (selection basis when len(SEEDS) > 1) ──
+    metric_cols = ['ks_statistic', 'wasserstein_distance', 'mean_error',
+                   'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
+    agg_df = (
+        results_df.groupby(['ada_p', 'ada_noise'])[metric_cols]
+        .agg(['mean', 'std'])
+    )
+    agg_df.columns = ['_'.join(c) for c in agg_df.columns]
+    agg_df = agg_df.reset_index().sort_values('overall_score_mean')
+    agg_csv = os.path.join(experiment_dir, 'ada_noise_rankings_seed_averaged.csv')
+    agg_df.to_csv(agg_csv, index=False)
+    if len(SEEDS) > 1:
+        print(f"\nSeed-averaged rankings (n_seeds={len(SEEDS)}):")
+        print(agg_df.to_string(index=False))
+
+    best_agg = agg_df.iloc[0]
+    winning_group = results_df[
+        (results_df['ada_p'] == best_agg['ada_p']) &
+        (results_df['ada_noise'] == best_agg['ada_noise'])
+    ]
+    best_display = winning_group.iloc[
+        (winning_group['overall_score'] - best_agg['overall_score_mean']).abs().argsort().iloc[0]
+    ]
     print(f"\n{'='*90}")
     print("BEST ADA CONFIGURATION")
     print(f"{'='*90}")
@@ -286,6 +304,9 @@ def main():
         'ada_p':         float(best_display['ada_p']),
         'ada_noise':     float(best_display['ada_noise']),
         'overall_score': float(best_display['overall_score']),
+        'n_seeds':       len(SEEDS),
+        'overall_score_mean_across_seeds': float(best_agg['overall_score_mean']),
+        'overall_score_std_across_seeds':  float(best_agg['overall_score_std']) if not np.isnan(best_agg['overall_score_std']) else 0.0,
         'metrics': {
             'ks':          float(best_display['ks_statistic']),
             'wasserstein': float(best_display['wasserstein_distance']),
