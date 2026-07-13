@@ -2,25 +2,27 @@
 24: Aggregate Multi-Timeframe Results — "Which Method Prevails" Analysis
 
 Implements the statistical procedure from the Expansion-1 plan (multiple
-time frames + aggregation), section 1.3. This is deliberately NOT "rank by
-lowest average overall_score" -- that alone can't distinguish a genuine,
-regime-robust advantage from noise given only a handful of episodes. What
+time frames + aggregation), section 1.3. Every episode (0-4) runs the exact
+same full pipeline -- pretrain, baseline finetune, then a full grid search +
+ADA sweep per method -- so each episode contributes its OWN best-tuned
+config per method (SF, SF+ADA, PU, PU+ADA, RK, RK+ADA). This script then
+asks: aggregated across all 5 episodes, is there a method that consistently
+prevails, or does the ranking vary regime to regime? This is deliberately
+NOT "rank by lowest average overall_score" -- that alone can't distinguish
+a genuine, regime-robust advantage from noise given only 5 episodes. What
 this script does instead:
 
   1. Loads overall_score + the 6 raw metrics for every (episode, method)
-     cell that has been trained so far, split by episode role:
-       - "development" episodes (0, 1): used for hyperparameter tuning
-         upstream (07/08/14/15/21/22_*.py), reported here only as context.
-       - "validation" episodes (2, 3, 4): NEVER used for tuning. This is
-         the only subset the "which method prevails" claim is based on.
-  2. Builds an episodes x methods rank matrix on the validation episodes.
+     cell that has been trained so far (skipping missing ones with a
+     warning, so it's usable incrementally before all 5 episodes are done).
+  2. Builds an episodes x methods rank matrix across ALL episodes together.
   3. Runs a Friedman test (omnibus: do the 6 methods have different average
      rank across episodes at all?), then Nemenyi post-hoc + a critical-
      difference diagram, plus pairwise Wilcoxon+Holm-Bonferroni as a
      cross-check.
   4. Bootstraps over episodes (resampling with replacement) to give an
      intuitive "method X was best in Y% of resamples" statement, since
-     Friedman's asymptotics are weak with only 3-5 validation episodes.
+     Friedman's asymptotics are weak with only 5 episodes.
   5. Repeats the rank analysis per raw metric (not just overall_score),
      since a composite score can hide which method wins on distribution
      shape vs. temporal structure.
@@ -30,19 +32,19 @@ this script does instead:
      rank -- a method that's usually best but occasionally very bad is a
      different risk profile than one that's consistently mid-table.
 
-This script is safe to run incrementally: any episode/method combination
-that hasn't been trained yet is skipped with a warning rather than raising,
-so it's useful after just the first validation episode finishes, not only
-once all 5 are done.
+Known limitation (accepted by design, not a bug): since each episode's
+score is that episode's own grid-search winner, this describes each
+method's best-case ceiling per regime, not a single fixed recipe's
+generalization across regimes (Bailey, Borwein, Lopez de Prado & Zhu, 2017,
+"The Probability of Backtest Overfitting"; White, 2000, "A Reality Check
+for Data Snooping"). Worth stating plainly when reporting results.
 
 References (see also EXPANSION_1_MULTI_TIMEFRAME.md):
   - Demsar, J. (2006). Statistical Comparisons of Classifiers over Multiple
-    Data Sets. JMLR 7:1-30. (Friedman + Nemenyi + critical-difference
-    diagrams for exactly this multi-dataset, multi-algorithm setting.)
-  - Bailey, Borwein, Lopez de Prado & Zhu (2017). The Probability of
-    Backtest Overfitting. Journal of Computational Finance. (Motivates the
-    development/validation split so hyperparameter selection doesn't
-    contaminate the "which method prevails" comparison.)
+    Data Sets. JMLR 7:1-30. The central method in use here: each dataset
+    (episode) contributes its own best-tuned model per algorithm (method),
+    compared across datasets via Friedman + Nemenyi + critical-difference
+    diagrams. This is exactly that paper's setup, not an adaptation of it.
 """
 
 from __future__ import annotations
@@ -59,10 +61,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from experiments.configs.episodes import (
-    EPISODES, get_episode, development_episodes, validation_episodes,
-    episode_results_dir, current_episode_id,
-)
+from experiments.configs.episodes import EPISODES, episode_results_dir, current_episode_id
 
 # This script aggregates ACROSS every episode in one run, so it must know
 # episode 0's TRUE original results paths regardless of whatever EPISODE_ID
@@ -457,24 +456,22 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(out_dir / "all_episode_method_results.csv", index=False)
 
-    dev_ids = [ep.id for ep in development_episodes()]
-    val_ids = [ep.id for ep in validation_episodes()]
-
-    # Development episodes: reported as tuning context only, NOT the basis
-    # for "which method prevails" (see module docstring / plan section 1.0).
-    analyze_subset(df, dev_ids, "development", out_dir, plots_dir)
-
-    # Validation episodes: the primary, unbiased answer.
-    analyze_subset(df, val_ids, "validation", out_dir, plots_dir)
+    # Every episode gets the same full grid-search + ADA-sweep treatment
+    # (no development/validation split, no locked hyperparameters -- each
+    # episode's score is that episode's own grid-search winner). Analyzed
+    # as one set: this is design (A) from the plan ("best-case ceiling per
+    # method"), the standard Demsar (2006) multi-dataset comparison setup.
+    all_ids = [ep.id for ep in EPISODES]
+    analyze_subset(df, all_ids, "all_episodes", out_dir, plots_dir)
 
     print(f"\n{'='*90}")
     print("✓ AGGREGATION COMPLETE")
     print(f"{'='*90}")
     print(f"\nResults: {out_dir}")
     print(f"Plots:   {plots_dir}")
-    print("\nNote: 'validation' results above are the unbiased basis for "
-          "which method prevails -- they use hyperparameters locked from "
-          "the development episodes only, never tuned on themselves.")
+    print("\nNote: each episode's score is that episode's OWN grid-search/ADA-sweep")
+    print("winner -- this describes each method's best-case ceiling per regime,")
+    print("not a single fixed recipe's generalization across regimes.")
 
 
 if __name__ == '__main__':
