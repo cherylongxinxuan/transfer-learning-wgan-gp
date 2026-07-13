@@ -31,6 +31,7 @@ import numpy as np
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
 from experiments.utils.visualization import plot_distribution_comparison
+from experiments.configs.episodes import episode_banner
 
 
 def finetune_and_evaluate(period: str, cfg, seed: int, run_name: str, train_data_path: str):
@@ -113,6 +114,7 @@ def finetune_and_evaluate(period: str, cfg, seed: int, run_name: str, train_data
 
 
 def main():
+    print("\n" + episode_banner())
     print("\n" + "="*70)
     print("BASELINE FINETUNING: 1y + 3m")
     print("="*70)

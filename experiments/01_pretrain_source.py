@@ -25,9 +25,11 @@ sys.modules['config'] = cfg
 
 import numpy as np
 from experiments.utils.tl_trainer import TLTrainer
+from experiments.configs.episodes import episode_banner
 
 
 def main():
+    print("\n" + episode_banner())
     print("\n" + "="*70)
     print("STEP 1: SOURCE DOMAIN PRETRAINING")
     print("="*70)

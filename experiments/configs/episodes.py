@@ -38,6 +38,7 @@ cross-validation). Verified gaps (chronological order): calm_bull (2017-10)
 = 30d; rate_hike_selloff (2023-01) -> ai_rally_2023 (2023-02) = 31d.
 """
 
+import os
 from dataclasses import dataclass
 
 
@@ -171,3 +172,45 @@ def episode_price_path(episode: Episode, ticker: str, period: str) -> str:
     if episode.id == 0:
         return f"data/raw/prices/{ticker}_{period}.csv"
     return f"data/raw/prices/episode_{episode.id}_{episode.slug}/{ticker}_{period}.csv"
+
+
+# ==================== Episode context banner ====================
+# Every 0X_train_*.py / 01/02/04/09/16/23_*.py script should print
+# episode_banner() at the very start of main(). Forgetting to set EPISODE_ID
+# before running one of these scripts doesn't raise an error -- tl_config.py
+# silently falls back to episode 0's original, un-namespaced paths -- which
+# means a forgotten env var writes straight into (and overwrites) the
+# original study's results. The banner makes the resolved target impossible
+# to miss instead of relying on a human noticing an absent env var.
+
+def current_episode_id() -> int:
+    """Resolve the active episode id from the EPISODE_ID env var (0 = the
+    original study, un-namespaced paths). Mirrors the exact same env var
+    tl_config.py itself reads, so this always agrees with wherever a script
+    is actually about to read/write."""
+    val = os.environ.get('EPISODE_ID')
+    return int(val) if val is not None else 0
+
+
+def episode_banner() -> str:
+    """Human-readable banner describing which episode is active and where
+    outputs will be written. Print this at the very start of every
+    trainable script's main()."""
+    eid = current_episode_id()
+    bar = "=" * 90
+    if eid == 0:
+        return (
+            f"{bar}\n"
+            "EPISODE 0 (original study -- rate_hike_selloff, Oct 2021-Sep 2022)\n"
+            "Outputs -> the ORIGINAL un-namespaced runs/ results/ plots/ paths.\n"
+            "If you meant to target a different episode, Ctrl-C now and set "
+            "EPISODE_ID=<n> first.\n"
+            f"{bar}"
+        )
+    ep = get_episode(eid)
+    return (
+        f"{bar}\n"
+        f"EPISODE {ep.id}: {ep.label} (slug={ep.slug}, role={ep.role})\n"
+        f"Outputs -> runs|results|plots/episode_{ep.id}_{ep.slug}/...\n"
+        f"{bar}"
+    )

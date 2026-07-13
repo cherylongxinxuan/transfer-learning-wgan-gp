@@ -35,6 +35,7 @@ import pandas as pd
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
 from experiments.utils.scoring import METRIC_TARGETS, compute_score
+from experiments.configs.episodes import episode_banner
 
 # Single-element by default so run_name/artifact paths are IDENTICAL to before
 # (no seed suffix) and existing results stay valid.
@@ -237,6 +238,7 @@ def save_best_eval(best_row: dict, holdout_path: str):
 # ─────────────────────────────────────────────
 
 def main():
+    print("\n" + episode_banner())
     print("\n" + "="*90)
     print("REINIT-LAST-K + ADA: SWEEP + RANKING + BEST-EVAL SAVE")
     print("="*90)

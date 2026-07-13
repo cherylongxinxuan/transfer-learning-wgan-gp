@@ -59,11 +59,25 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from experiments.configs import tl_config as tl_cfg
 from experiments.configs.episodes import (
     EPISODES, get_episode, development_episodes, validation_episodes,
-    episode_results_dir,
+    episode_results_dir, current_episode_id,
 )
+
+# This script aggregates ACROSS every episode in one run, so it must know
+# episode 0's TRUE original results paths regardless of whatever EPISODE_ID
+# happens to be set to in the shell (e.g. left over from training episode 1
+# just before). Deliberately NOT importing tl_config here and reading its
+# *_RESULTS_DIR constants -- those are env-var-dependent (see
+# experiments/configs/tl_config.py's EPISODE_ID override) and would silently
+# point at the wrong episode's directory if EPISODE_ID were still set.
+if current_episode_id() != 0:
+    print(
+        f"WARNING: EPISODE_ID={current_episode_id()} is set in the environment, "
+        f"but this script always aggregates ALL episodes (0-4) in one run and "
+        f"ignores EPISODE_ID for episode-0 path resolution by design. "
+        f"Unset it (unset EPISODE_ID) to avoid confusion in future runs."
+    )
 
 METRIC_COLS = ['ks_statistic', 'wasserstein_distance', 'mean_error',
                'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
@@ -80,11 +94,14 @@ METHOD_SOURCES = {
     'RK+ADA':  ('final_reinit_k',                   'ada_sweep_evaluation/best_rk_ada_configuration.json'),
 }
 
-# Episode-0-specific base dirs (original study, un-namespaced paths).
+# Episode-0-specific base dirs: hardcoded to the ORIGINAL study's canonical
+# paths (matching tl_config.py's un-overridden defaults) as plain strings,
+# not read from tl_config.py, so this mapping is correct no matter what
+# EPISODE_ID is set to when this script happens to run.
 EPISODE_0_RESULTS_DIR = {
-    'final_shallow_freeze':         tl_cfg.SF_RESULTS_DIR,
-    'final_progressive_unfreezing': tl_cfg.PU_RESULTS_DIR,
-    'final_reinit_k':               tl_cfg.RK_RESULTS_DIR,
+    'final_shallow_freeze':         './results/final_shallow_freeze',
+    'final_progressive_unfreezing': './results/final_progressive_unfreezing',
+    'final_reinit_k':               './results/final_reinit_k',
 }
 
 NEMENYI_Q_ALPHA_005 = {
