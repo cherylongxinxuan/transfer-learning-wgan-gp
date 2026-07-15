@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Run the full 8-script pipeline for one Expansion-1 episode (1-4), so you
+# Run the full 12-script pipeline for one Expansion-1 episode (1-4) -- the
+# 8 training/eval-save scripts plus the 4 compare/plot scripts that turn
+# those results into comparison_table.csv + PNGs under plots/ -- so you
 # don't have to manually run and babysit each step.
 #
 # Usage:
@@ -78,12 +80,16 @@ echo "    done (log: $LOG_DIR/00_prepare_data.log)"
 
 run_step 01_pretrain_source.py
 run_step 02_finetune_baseline.py
+run_step 04_evaluate_baseline.py
 run_step 07_train_sf.py
 run_step 08_train_sf_ada.py
+run_step 09_compare_sf.py
 run_step 14_train_pu.py
 run_step 15_train_pu_ada.py
+run_step 16_compare_pu.py
 run_step 21_train_rk.py
 run_step 22_train_rk_ada.py
+run_step 23_compare_rk.py
 
 echo "############################################################"
 echo "# Episode $EPISODE_ID pipeline COMPLETE. All logs in $LOG_DIR/"

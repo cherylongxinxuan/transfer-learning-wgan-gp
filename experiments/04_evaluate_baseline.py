@@ -43,6 +43,7 @@ from experiments.utils.visualization import (
     plot_moment_comparison,
 )
 from experiments.utils.results_io import load_results as _load_results, load_training_losses, load_weight_changes as _load_weight_changes
+from experiments.configs.episodes import episode_banner
 
 
 def load_results(run_name):
@@ -52,6 +53,7 @@ def load_results(run_name):
 
 
 def main():
+    print("\n" + episode_banner())
     print("\n" + "="*70)
     print("BASELINE EVALUATION: 1y vs 3m Finetuning")
     print("="*70 + "\n")

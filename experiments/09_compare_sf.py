@@ -58,6 +58,7 @@ from experiments.utils.visualization import (
     plot_acf_multivariant_sidebyside,
 )
 from experiments.utils.results_io import load_results, load_training_losses, load_weight_changes
+from experiments.configs.episodes import episode_banner
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -282,6 +283,7 @@ def build_metrics_table(loaded_methods) -> pd.DataFrame:
 # ═══════════════════════════════════════════════════════════════════════════
 
 def main():
+    print("\n" + episode_banner())
     print("\n" + "="*80)
     print("SHALLOW FREEZE METHOD COMPARISON")
     print("="*80 + "\n")
