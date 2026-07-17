@@ -624,6 +624,37 @@ class TLTrainer:
         
         return self.simulator
     
+    def combine_weights(self, weights_a, weights_b, alpha=0.5):
+        """
+        Element-wise interpolation of two same-architecture weight lists
+        (e.g. from `model.get_weights()`). alpha=0.5 -> simple average
+        ("model soup" -- Wortsman et al. 2022). Returns a new weight list
+        suitable for `model.set_weights(...)`.
+
+        Used by Expansion 2's rolling-window temporal-transfer ensemble to
+        combine GAN(aapl, t=s+1)'s and GAN(meta, t=s)'s generator weights
+        before continuing training on the new META week.
+        """
+        if len(weights_a) != len(weights_b):
+            raise ValueError(
+                f"Weight lists have different lengths: {len(weights_a)} vs {len(weights_b)} "
+                "-- both models must share the same architecture."
+            )
+        return [alpha * wa + (1 - alpha) * wb for wa, wb in zip(weights_a, weights_b)]
+
+    def get_generator_trainable_snapshot(self, artifact_dir, run_name):
+        """
+        Load a trained generator's weights and return its trainable_variables
+        as plain tf.constant snapshots, detached from the live model. Used as
+        an L2-SP anchor (Li et al. 2018) in another WGANSimulator's
+        _train_step -- see WGANSimulator's anchor_g_weights/l2sp_lambda
+        constructor params.
+        """
+        gen_path = os.path.join(artifact_dir, f'{run_name}_generator.weights.h5')
+        anchor_sim = WGANSimulator(rng=self.rng)
+        anchor_sim.g_net.load_weights(gen_path)
+        return [tf.constant(v.numpy()) for v in anchor_sim.g_net.trainable_variables]
+
     def generate_samples(self, context_prices, n_samples=10000, align_distribution=False):
         """
         Generate synthetic log-returns from trained model using diverse context windows.

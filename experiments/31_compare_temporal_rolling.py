@@ -1,0 +1,167 @@
+"""
+31: Compare Rolling-Window Temporal Transfer Conditions (Expansion 2)
+
+Reads `results/temporal_transfer/all_conditions_per_roll_results.csv`
+(produced by `30_train_temporal_rolling.py`) and produces:
+
+  1. A summary table: mean +/- std of every metric per condition across all
+     rolls -- the headline numbers, but not the whole story given only 8
+     rolls (see point 3).
+  2. Per-roll trend plots (metric-over-time, one line per condition) for
+     overall_score plus each of the 6 raw metrics -- shows whether
+     performance drifts/improves as more rolls accumulate, which a single
+     mean would hide.
+  3. Paired Wilcoxon signed-rank tests, roll-by-roll, between:
+       - combined_l2sp        vs static_spatial_baseline   (does the full
+         professor's design beat today's static method?)
+       - combined_l2sp        vs temporal_only_rolling      (does the AAPL
+         ensemble step add anything beyond rolling alone?)
+       - combined_weight_avg  vs static_spatial_baseline
+       - combined_weight_avg  vs temporal_only_rolling
+     (same paired-test logic as Expansion 1's ada_main_effect() in
+     24_aggregate_multi_timeframe.py, applied here to conditions instead of
+     ADA on/off.)
+
+Safe to run after only some conditions have been trained (e.g. a 2-condition,
+2-roll pilot) -- skips comparisons whose conditions aren't present yet.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).parent.parent))
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+RESULTS_DIR = Path('results/temporal_transfer')
+PLOTS_DIR = Path('plots/temporal_transfer')
+
+METRIC_COLS = ['ks_statistic', 'wasserstein_distance', 'mean_error',
+               'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
+
+CONDITION_LABELS = {
+    'meta_only_rolling':       'META-only rolling (no transfer)',
+    'static_spatial_baseline': 'Static spatial (no rolling)',
+    'temporal_only_rolling':   'Temporal-only rolling (1x AAPL init)',
+    'combined_l2sp':           'Combined: L2-SP anchor',
+    'combined_weight_avg':     'Combined: weight averaging',
+}
+
+PAIRED_COMPARISONS = [
+    ('combined_l2sp', 'static_spatial_baseline'),
+    ('combined_l2sp', 'temporal_only_rolling'),
+    ('combined_weight_avg', 'static_spatial_baseline'),
+    ('combined_weight_avg', 'temporal_only_rolling'),
+]
+
+
+def load_results() -> pd.DataFrame:
+    csv_path = RESULTS_DIR / 'all_conditions_per_roll_results.csv'
+    if not csv_path.exists():
+        raise SystemExit(
+            f"{csv_path} not found -- run experiments/30_train_temporal_rolling.py first."
+        )
+    return pd.read_csv(csv_path)
+
+
+def summary_table(df: pd.DataFrame) -> pd.DataFrame:
+    summary = df.groupby('condition')[METRIC_COLS].agg(['mean', 'std', 'count'])
+    summary.columns = ['_'.join(c) for c in summary.columns]
+    summary = summary.reset_index().sort_values('overall_score_mean')
+    return summary
+
+
+def plot_metric_trends(df: pd.DataFrame, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    conditions_present = [c for c in CONDITION_LABELS if c in df['condition'].unique()]
+    colors = plt.cm.tab10(np.linspace(0, 1, len(conditions_present)))
+
+    for metric in METRIC_COLS:
+        fig, ax = plt.subplots(figsize=(9, 5))
+        for color, condition in zip(colors, conditions_present):
+            sub = df[df['condition'] == condition].sort_values('roll')
+            ax.plot(sub['roll'], sub[metric], 'o-', color=color,
+                    label=CONDITION_LABELS[condition], linewidth=2, markersize=5)
+        ax.set_xlabel('Roll (week)')
+        ax.set_ylabel(metric)
+        ax.set_title(f'{metric} across rolls, by condition (lower = better)')
+        ax.legend(fontsize=8)
+        ax.grid(True, alpha=0.3, linestyle='--')
+        fig.tight_layout()
+        path = out_dir / f'trend_{metric}.png'
+        fig.savefig(path, dpi=150)
+        plt.close(fig)
+        print(f"  Saved trend plot: {path}")
+
+
+def paired_wilcoxon(df: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for cond_a, cond_b in PAIRED_COMPARISONS:
+        if cond_a not in df['condition'].unique() or cond_b not in df['condition'].unique():
+            print(f"  Skipping {cond_a} vs {cond_b}: one or both conditions not yet trained.")
+            continue
+        a = df[df['condition'] == cond_a].set_index('roll')
+        b = df[df['condition'] == cond_b].set_index('roll')
+        common_rolls = a.index.intersection(b.index)
+        if len(common_rolls) < 3:
+            print(f"  Skipping {cond_a} vs {cond_b}: only {len(common_rolls)} common rolls (<3).")
+            continue
+        for metric in METRIC_COLS:
+            a_vals = a.loc[common_rolls, metric]
+            b_vals = b.loc[common_rolls, metric]
+            diff = a_vals.values - b_vals.values
+            if np.allclose(diff, 0):
+                stat, pval = np.nan, 1.0
+            else:
+                stat, pval = stats.wilcoxon(a_vals, b_vals)
+            rows.append({
+                'condition_a': cond_a, 'condition_b': cond_b, 'metric': metric,
+                'n_rolls': len(common_rolls),
+                'mean_a': a_vals.mean(), 'mean_b': b_vals.mean(),
+                'mean_diff_a_minus_b': diff.mean(),
+                'wilcoxon_stat': stat, 'wilcoxon_pvalue': pval,
+                'a_better': diff.mean() < 0,  # lower = better
+            })
+    return pd.DataFrame(rows)
+
+
+def main():
+    print("\n" + "="*90)
+    print("31: COMPARE ROLLING-WINDOW TEMPORAL TRANSFER CONDITIONS")
+    print("="*90)
+
+    df = load_results()
+    print(f"\nLoaded {len(df)} rows across conditions: {sorted(df['condition'].unique().tolist())}")
+
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    summary = summary_table(df)
+    print("\n--- Summary (mean +/- std across rolls, sorted by overall_score) ---")
+    print(summary.to_string(index=False))
+    summary.to_csv(RESULTS_DIR / 'condition_summary.csv', index=False)
+
+    print("\n--- Per-roll trend plots ---")
+    plot_metric_trends(df, PLOTS_DIR)
+
+    print("\n--- Paired Wilcoxon comparisons (roll-by-roll) ---")
+    pw = paired_wilcoxon(df)
+    if len(pw):
+        print(pw.to_string(index=False))
+        pw.to_csv(RESULTS_DIR / 'paired_wilcoxon_comparisons.csv', index=False)
+    else:
+        print("  No comparisons available yet -- need at least 2 conditions with >=3 common rolls.")
+
+    print(f"\n{'='*90}")
+    print("✓ COMPARISON COMPLETE")
+    print(f"{'='*90}")
+    print(f"\nResults: {RESULTS_DIR}")
+    print(f"Plots:   {PLOTS_DIR}")
+
+
+if __name__ == '__main__':
+    main()
