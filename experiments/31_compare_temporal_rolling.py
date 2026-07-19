@@ -26,10 +26,21 @@ Reads `results/temporal_transfer/all_conditions_per_roll_results.csv`
 Safe to run after only some (condition, technique) combinations have been
 trained (e.g. a 2-condition, 2-technique, 2-roll pilot) -- skips comparisons
 whose conditions/techniques aren't present yet.
+
+  4. Per-roll distribution-evolution plots: for each (condition, technique)
+     pair, a small-multiples grid of real-vs-synthetic histograms (one per
+     roll) plus a single CDF-overlay plot colored by roll -- lets you SEE the
+     match tighten week-by-week instead of just reading the KS-statistic
+     trend line. Discovered directly from the `*_synthetic_returns.npy` files
+     already saved by `evaluate_roll()` in `30_train_temporal_rolling.py` (not
+     from the CSV, which only updates once a technique's full 8-roll block
+     finishes) -- so these can be regenerated while a run is still in
+     progress and will show exactly how far it's gotten.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
@@ -43,6 +54,14 @@ import matplotlib.pyplot as plt
 
 RESULTS_DIR = Path('results/temporal_transfer')
 PLOTS_DIR = Path('plots/temporal_transfer')
+# Real returns are the same for every roll/condition/technique -- the fixed
+# holdout that evaluate_roll() in 30_train_temporal_rolling.py scores every
+# roll against. Duplicated as a local constant rather than imported: numbered
+# scripts like 30_*.py can't be imported as normal Python modules (module
+# names can't start with a digit).
+META_HOLDOUT_PATH = Path('data/raw/prices/META_holdout.csv')
+
+SYN_RETURNS_RE = re.compile(r'^(?P<technique>[a-z]+)_roll(?P<roll>\d+)_synthetic_returns\.npy$')
 
 METRIC_COLS = ['ks_statistic', 'wasserstein_distance', 'mean_error',
                'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
@@ -81,6 +100,123 @@ def load_results() -> pd.DataFrame:
         # Predates the per-technique extension -- treat all rows as 'plain'.
         df['technique'] = 'plain'
     return df
+
+
+def load_holdout_returns() -> np.ndarray:
+    prices = pd.read_csv(META_HOLDOUT_PATH, index_col=0)['price'].to_numpy()
+    return np.diff(np.log(prices))
+
+
+def discover_condition_technique_pairs() -> list:
+    """Scan results/temporal_transfer/*/ directly for saved synthetic-returns
+    files rather than the aggregated CSV -- a technique's CSV rows only
+    appear once ALL its rolls finish, but each roll's .npy file is written
+    immediately inside evaluate_roll(), so this picks up in-progress runs."""
+    if not RESULTS_DIR.exists():
+        return []
+    pairs = set()
+    for condition_dir in RESULTS_DIR.iterdir():
+        if not condition_dir.is_dir():
+            continue
+        for f in condition_dir.glob('*_synthetic_returns.npy'):
+            m = SYN_RETURNS_RE.match(f.name)
+            if m:
+                pairs.add((condition_dir.name, m.group('technique')))
+    return sorted(pairs)
+
+
+def discover_rolls(condition: str, technique: str) -> list:
+    """Roll indices with a saved synthetic-returns file for this
+    (condition, technique) pair -- adapts to however far an in-progress run
+    has gotten."""
+    rolls = []
+    for f in (RESULTS_DIR / condition).glob(f'{technique}_roll*_synthetic_returns.npy'):
+        m = SYN_RETURNS_RE.match(f.name)
+        if m:
+            rolls.append(int(m.group('roll')))
+    return sorted(rolls)
+
+
+def load_synthetic_returns(condition: str, technique: str, k: int) -> np.ndarray:
+    return np.load(RESULTS_DIR / condition / f'{technique}_roll{k}_synthetic_returns.npy')
+
+
+def plot_distribution_evolution(condition: str, technique: str, holdout_returns: np.ndarray,
+                                 out_dir: Path) -> None:
+    """Two panels showing how well the synthetic distribution matches the
+    real holdout distribution, roll by roll:
+      1. Small-multiples grid: real vs. synthetic histogram overlay per roll.
+      2. CDF overlay: one line per roll, colored by roll index, against a
+         bold reference line for the real CDF -- visualizes exactly what the
+         KS statistic (max CDF gap) measures, so convergence is visible
+         directly rather than requiring you to trust a single number.
+    """
+    rolls = discover_rolls(condition, technique)
+    if not rolls:
+        return
+    label = f"{CONDITION_LABELS.get(condition, condition)} [{TECHNIQUE_LABELS.get(technique, technique)}]"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    syn_by_roll = {k: load_synthetic_returns(condition, technique, k) for k in rolls}
+
+    # Shared x-limits across all subplots/lines for fair visual comparison
+    # (0.5/99.5 percentile clip so a handful of outlier synthetic samples
+    # don't blow out the axis for every roll).
+    all_vals = np.concatenate([holdout_returns] + list(syn_by_roll.values()))
+    lo, hi = np.percentile(all_vals, [0.5, 99.5])
+
+    # --- Panel A: small-multiples grid ---
+    n = len(rolls)
+    ncols = min(4, n)
+    nrows = int(np.ceil(n / ncols))
+    fig, axes = plt.subplots(nrows, ncols, figsize=(4 * ncols, 3.2 * nrows), squeeze=False)
+    for i, k in enumerate(rolls):
+        ax = axes[i // ncols][i % ncols]
+        syn = syn_by_roll[k]
+        ks_stat, _ = stats.ks_2samp(holdout_returns, syn)
+        ax.hist(holdout_returns, bins=30, range=(lo, hi), density=True, alpha=0.45,
+                color='black', label='Real (holdout)')
+        ax.hist(syn, bins=30, range=(lo, hi), density=True, alpha=0.45,
+                color='tab:orange', label='Synthetic')
+        ax.set_title(f'Roll {k}  (KS={ks_stat:.3f})', fontsize=9)
+        ax.set_xlim(lo, hi)
+        if i == 0:
+            ax.legend(fontsize=7)
+    for i in range(n, nrows * ncols):
+        axes[i // ncols][i % ncols].axis('off')
+    fig.suptitle(f'Distribution match by roll -- {label}', fontsize=11)
+    fig.tight_layout()
+    grid_path = out_dir / f'distribution_evolution_{condition}_{technique}_grid.png'
+    fig.savefig(grid_path, dpi=150)
+    plt.close(fig)
+    print(f"  Saved distribution grid: {grid_path}")
+
+    # --- Panel B: CDF overlay, colored by roll ---
+    fig, ax = plt.subplots(figsize=(8, 6))
+    real_sorted = np.sort(holdout_returns)
+    real_cdf = np.arange(1, len(real_sorted) + 1) / len(real_sorted)
+    ax.plot(real_sorted, real_cdf, color='black', linewidth=2.5, label='Real (holdout)', zorder=10)
+
+    cmap = plt.cm.viridis
+    vmax = max(rolls) if max(rolls) > min(rolls) else min(rolls) + 1
+    norm = plt.Normalize(vmin=min(rolls), vmax=vmax)
+    for k in rolls:
+        syn_sorted = np.sort(syn_by_roll[k])
+        syn_cdf = np.arange(1, len(syn_sorted) + 1) / len(syn_sorted)
+        ax.plot(syn_sorted, syn_cdf, color=cmap(norm(k)), linewidth=1.2, alpha=0.85)
+    ax.set_xlim(lo, hi)
+    ax.set_xlabel('Log-return')
+    ax.set_ylabel('Empirical CDF')
+    ax.set_title(f'CDF match evolution across rolls -- {label}')
+    ax.legend(fontsize=9)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    fig.colorbar(sm, ax=ax, label='Roll (week)')
+    fig.tight_layout()
+    cdf_path = out_dir / f'distribution_evolution_{condition}_{technique}_cdf.png'
+    fig.savefig(cdf_path, dpi=150)
+    plt.close(fig)
+    print(f"  Saved CDF evolution plot: {cdf_path}")
 
 
 def summary_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -154,10 +290,31 @@ def paired_wilcoxon(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def main():
+def main(condition_filter=None, technique_filter=None):
     print("\n" + "="*90)
     print("31: COMPARE ROLLING-WINDOW TEMPORAL TRANSFER CONDITIONS")
     print("="*90)
+
+    print("\n--- Per-roll distribution evolution plots ---")
+    pairs = discover_condition_technique_pairs()
+    if condition_filter:
+        pairs = [(c, t) for c, t in pairs if c == condition_filter]
+    if technique_filter:
+        pairs = [(c, t) for c, t in pairs if t == technique_filter]
+    if pairs:
+        holdout_returns = load_holdout_returns()
+        for condition, technique in pairs:
+            plot_distribution_evolution(condition, technique, holdout_returns, PLOTS_DIR)
+    else:
+        print("  No synthetic-returns files found yet -- run 30_train_temporal_rolling.py first.")
+
+    if condition_filter or technique_filter:
+        # A filtered run is for watching one pair's distribution plots while
+        # training is still in progress -- skip the aggregate CSV-based
+        # sections below, which need the full results table.
+        print(f"\n{'='*90}\n✓ DISTRIBUTION PLOTS COMPLETE (filtered)\n{'='*90}")
+        print(f"\nPlots: {PLOTS_DIR}")
+        return
 
     df = load_results()
     print(f"\nLoaded {len(df)} rows across conditions: {sorted(df['condition'].unique().tolist())}")
@@ -188,4 +345,19 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        '--condition', type=str, default=None,
+        help="Only generate distribution-evolution plots for this condition "
+             "(e.g. 'combined_l2sp'). Skips the aggregate summary/trend/Wilcoxon "
+             "sections, which need the full results table. Useful for watching "
+             "one pair while 30_train_temporal_rolling.py is still running.",
+    )
+    parser.add_argument(
+        '--technique', type=str, default=None,
+        help="Only generate distribution-evolution plots for this technique "
+             "('plain','sf','pu','rk'). Same filtered-run behavior as --condition.",
+    )
+    args = parser.parse_args()
+    main(condition_filter=args.condition, technique_filter=args.technique)
