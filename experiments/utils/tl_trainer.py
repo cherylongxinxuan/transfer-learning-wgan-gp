@@ -100,11 +100,12 @@ class TLTrainer:
         
         return artifact_dir
     
-    def finetune_target(self, source_artifact_dir, source_run_name, 
-                       target_data, artifact_dir, run_name, n_iterations=7500):
+    def finetune_target(self, source_artifact_dir, source_run_name,
+                       target_data, artifact_dir, run_name, n_iterations=7500,
+                       anchor_g_weights=None, l2sp_lambda=0.0):
         """
         Finetune pretrained WGAN on target domain data.
-        
+
         Args:
             source_artifact_dir: Directory containing source pretrained artifacts
             source_run_name: Name of source pretraining run
@@ -112,7 +113,10 @@ class TLTrainer:
             artifact_dir: Directory to save finetuned artifacts
             run_name: Name for this finetuning run
             n_iterations: Number of finetuning iterations
-            
+            anchor_g_weights: Optional list of generator weight snapshots to anchor toward
+                (L2-SP penalty); None disables it
+            l2sp_lambda: L2-SP penalty strength (only used if anchor_g_weights is set)
+
         Returns:
             Path to saved artifacts directory
         """
@@ -135,9 +139,11 @@ class TLTrainer:
         self.simulator = WGANSimulator(
             rng=self.rng,
             artifact_dir=artifact_dir,
-            run_name=run_name
+            run_name=run_name,
+            anchor_g_weights=anchor_g_weights,
+            l2sp_lambda=l2sp_lambda,
         )
-        
+
         # Load pretrained source weights
         source_gen_path = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
         source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
@@ -171,10 +177,11 @@ class TLTrainer:
                                       target_data_path, artifact_dir, run_name,
                                       freeze_mode='all-but-last', learning_rate=1e-5,
                                       n_iterations=700, batch_size=None, critic_iters=None,
-                                      critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+                                      critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0,
+                                      anchor_g_weights=None, l2sp_lambda=0.0):
         """
         Finetune with selective layer freezing (shallow freeze strategy).
-        
+
         Args:
             source_artifact_dir: Directory containing source pretrained artifacts
             source_run_name: Name of source pretraining run
@@ -190,6 +197,9 @@ class TLTrainer:
             use_ada: Enable Adversarial Data Augmentation (Gaussian noise during training)
             ada_p: Probability of applying noise to each sample (0.0 to 1.0)
             ada_noise: Standard deviation of Gaussian noise to add
+            anchor_g_weights: Optional list of generator weight snapshots to anchor toward
+                (L2-SP penalty); None disables it
+            l2sp_lambda: L2-SP penalty strength (only used if anchor_g_weights is set)
         """
         print(f"\n{'='*60}")
         print(f"SHALLOW FREEZE FINETUNING: {run_name}")
@@ -213,9 +223,11 @@ class TLTrainer:
             critic_lr=critic_lr,
             use_ada=use_ada,
             ada_p=ada_p,
-            ada_noise=ada_noise
+            ada_noise=ada_noise,
+            anchor_g_weights=anchor_g_weights,
+            l2sp_lambda=l2sp_lambda,
         )
-        
+
         # Load pretrained source weights (NO REINITIALIZATION)
         source_gen_path = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
         source_critic_path = os.path.join(source_artifact_dir, f'{source_run_name}_critic.weights.h5')
@@ -309,7 +321,8 @@ class TLTrainer:
                                               target_data_path, artifact_dir, run_name,
                                               n_unfreeze_steps=3, learning_rate=1e-5,
                                               n_iterations=700, batch_size=None, critic_iters=None,
-                                              critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+                                              critic_lr=None, use_ada=False, ada_p=0.0, ada_noise=0.0,
+                                              anchor_g_weights=None, l2sp_lambda=0.0):
         """
         Finetune with progressive unfreezing strategy.
 
@@ -355,6 +368,8 @@ class TLTrainer:
             use_ada=use_ada,
             ada_p=ada_p,
             ada_noise=ada_noise,
+            anchor_g_weights=anchor_g_weights,
+            l2sp_lambda=l2sp_lambda,
         )
 
         source_gen_path    = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
@@ -441,7 +456,8 @@ class TLTrainer:
     def finetune_target_reinit_last_k(self, source_artifact_dir, source_run_name,
                                       target_data, artifact_dir, run_name,
                                       n_iterations=None, gen_lr=None, crit_lr=None,
-                                      k=None, use_ada=False, ada_p=0.0, ada_noise=0.0):
+                                      k=None, use_ada=False, ada_p=0.0, ada_noise=0.0,
+                                      anchor_g_weights=None, l2sp_lambda=0.0, reinit=True):
         """
         Finetune with reinit-last-k transfer learning strategy.
 
@@ -459,6 +475,15 @@ class TLTrainer:
             crit_lr: Critic LR (None = cfg value)
             k: Number of final Dense layers to reinitialise (int > 0)
             use_ada: Enable Gaussian noise augmentation
+            anchor_g_weights: Optional list of generator weight snapshots to anchor toward
+                (L2-SP penalty); None disables it
+            l2sp_lambda: L2-SP penalty strength (only used if anchor_g_weights is set)
+            reinit: If True (default), randomly reinitialise the last K Dense layers and
+                rebuild a fresh critic, as usual. If False, apply the SAME trainable mask
+                (last K Dense layers + all BatchNorm layers unfrozen, rest frozen) but keep
+                the loaded weights as-is and continue training the existing critic instead
+                of rebuilding it — for continuing an already-adapted head across repeated
+                calls (e.g. rolling-window updates) without discarding prior learning.
         """
         n_iterations = n_iterations or cfg.WGAN_N_ITERATIONS
 
@@ -467,6 +492,7 @@ class TLTrainer:
         print(f"{'='*70}")
         print(f"Loading source: {source_run_name}")
         print(f"K={k}, LR={gen_lr or cfg.WGAN_GENERATOR_LR:.0e}, iterations={n_iterations}")
+        print(f"Reinit: {reinit}")
         if use_ada:
             print(f"ADA: enabled (p={ada_p}, noise={ada_noise:.4f})")
         print()
@@ -479,6 +505,8 @@ class TLTrainer:
             use_ada=use_ada,
             ada_p=ada_p,
             ada_noise=ada_noise,
+            anchor_g_weights=anchor_g_weights,
+            l2sp_lambda=l2sp_lambda,
         )
 
         source_gen_path    = os.path.join(source_artifact_dir, f'{source_run_name}_generator.weights.h5')
@@ -500,19 +528,25 @@ class TLTrainer:
         else:
             print(f"  ⚠ Source scalers not found — using fresh scalers")
 
-        # Apply reinit-last-k
+        # Apply reinit-last-k (or, if reinit=False, just reapply the same
+        # trainable mask to a continuation call without re-randomising weights
+        # — see the `reinit` docstring above)
         if isinstance(k, int) and k > 0:
             last_k_indices, n_trainable = self._reinit_generator_last_k_layers(
-                self.simulator.g_net, k=k
+                self.simulator.g_net, k=k, reinit_weights=reinit
             )
-            print(f"  → Reinitialized layers at indices: {last_k_indices}")
+            action = "Reinitialized" if reinit else "Continuing (not reinitialized)"
+            print(f"  → {action} layers at indices: {last_k_indices}")
             print(f"  → Trainable parameters: {n_trainable:,}")
         else:
             print(f"  Transfer strategy: FULL FINETUNING (k not set)")
 
-        # Fresh critic (always retrained from scratch on target)
-        print(f"\n  Reinitializing critic (trained fresh on target)...")
-        self.simulator.c_net = self.simulator._build_critic()
+        if reinit:
+            # Fresh critic (always retrained from scratch on target)
+            print(f"\n  Reinitializing critic (trained fresh on target)...")
+            self.simulator.c_net = self.simulator._build_critic()
+        else:
+            print(f"\n  Continuing with loaded critic (not reinitialized)...")
 
         gen_lr_to_use  = gen_lr or cfg.WGAN_GENERATOR_LR
         crit_lr_to_use = crit_lr or cfg.WGAN_CRITIC_LR
@@ -537,14 +571,19 @@ class TLTrainer:
             if isinstance(layer, tf.keras.layers.Dense)
         ]
 
-    def _reinit_generator_last_k_layers(self, model, k):
+    def _reinit_generator_last_k_layers(self, model, k, reinit_weights=True):
         """
-        Reinitialise the last K Dense layers and freeze all others.
+        Apply the reinit-last-k trainable mask (last K Dense layers + all
+        BatchNorm layers unfrozen, everything else frozen). If
+        `reinit_weights` is True (default), also randomly reinitialise the
+        weights of those last K Dense layers; if False, leave the currently
+        loaded weights untouched (for continuing an already-adapted head).
 
         Returns (last_k_indices, n_trainable_params).
         """
+        action = "Reinitialising" if reinit_weights else "Keeping (continuation)"
         print(f"\n{'='*60}")
-        print(f"REINIT-LAST-K: Reinitialising final {k} Dense layers")
+        print(f"REINIT-LAST-K: {action} final {k} Dense layers")
         print(f"{'='*60}")
 
         dense_layers = self._identify_dense_layers(model)
@@ -560,14 +599,15 @@ class TLTrainer:
 
         print(f"\n  Dense layers ({n_dense} total):")
         for idx, (layer_idx, layer) in enumerate(dense_layers):
-            marker = " ← REINIT" if layer_idx in last_k_indices else ""
+            marker = " ← REINIT" if (reinit_weights and layer_idx in last_k_indices) else ""
             print(f"    [{idx}] Layer {layer_idx} ({layer.name}): units={getattr(layer, 'units', '?')}{marker}")
 
-        # Reinitialise weights
-        for _, layer in dense_layers[-k:]:
-            layer.kernel.assign(tf.keras.initializers.GlorotUniform()(layer.kernel.shape))
-            if layer.bias is not None:
-                layer.bias.assign(tf.keras.initializers.Zeros()(layer.bias.shape))
+        # Reinitialise weights (skipped on continuation calls)
+        if reinit_weights:
+            for _, layer in dense_layers[-k:]:
+                layer.kernel.assign(tf.keras.initializers.GlorotUniform()(layer.kernel.shape))
+                if layer.bias is not None:
+                    layer.bias.assign(tf.keras.initializers.Zeros()(layer.bias.shape))
 
         # Set trainable flags
         for idx, layer in enumerate(model.layers):

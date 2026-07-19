@@ -4,14 +4,15 @@
 Reads `results/temporal_transfer/all_conditions_per_roll_results.csv`
 (produced by `30_train_temporal_rolling.py`) and produces:
 
-  1. A summary table: mean +/- std of every metric per condition across all
-     rolls -- the headline numbers, but not the whole story given only 8
-     rolls (see point 3).
-  2. Per-roll trend plots (metric-over-time, one line per condition) for
-     overall_score plus each of the 6 raw metrics -- shows whether
-     performance drifts/improves as more rolls accumulate, which a single
-     mean would hide.
-  3. Paired Wilcoxon signed-rank tests, roll-by-roll, between:
+  1. A summary table: mean +/- std of every metric per (condition, technique)
+     pair across all rolls -- the headline numbers, but not the whole story
+     given only 8 rolls (see point 3).
+  2. Per-roll trend plots (metric-over-time, one line per condition, one plot
+     per technique) for overall_score plus each of the 6 raw metrics -- shows
+     whether performance drifts/improves as more rolls accumulate, which a
+     single mean would hide.
+  3. Paired Wilcoxon signed-rank tests, roll-by-roll, run separately per
+     technique, between:
        - combined_l2sp        vs static_spatial_baseline   (does the full
          professor's design beat today's static method?)
        - combined_l2sp        vs temporal_only_rolling      (does the AAPL
@@ -22,8 +23,9 @@ Reads `results/temporal_transfer/all_conditions_per_roll_results.csv`
      24_aggregate_multi_timeframe.py, applied here to conditions instead of
      ADA on/off.)
 
-Safe to run after only some conditions have been trained (e.g. a 2-condition,
-2-roll pilot) -- skips comparisons whose conditions aren't present yet.
+Safe to run after only some (condition, technique) combinations have been
+trained (e.g. a 2-condition, 2-technique, 2-roll pilot) -- skips comparisons
+whose conditions/techniques aren't present yet.
 """
 
 from __future__ import annotations
@@ -53,6 +55,13 @@ CONDITION_LABELS = {
     'combined_weight_avg':     'Combined: weight averaging',
 }
 
+TECHNIQUE_LABELS = {
+    'plain': 'Plain fine-tuning',
+    'sf':    'Shallow-Freeze',
+    'pu':    'Progressive Unfreezing',
+    'rk':    'Reinit-Last-K',
+}
+
 PAIRED_COMPARISONS = [
     ('combined_l2sp', 'static_spatial_baseline'),
     ('combined_l2sp', 'temporal_only_rolling'),
@@ -67,67 +76,81 @@ def load_results() -> pd.DataFrame:
         raise SystemExit(
             f"{csv_path} not found -- run experiments/30_train_temporal_rolling.py first."
         )
-    return pd.read_csv(csv_path)
+    df = pd.read_csv(csv_path)
+    if 'technique' not in df.columns:
+        # Predates the per-technique extension -- treat all rows as 'plain'.
+        df['technique'] = 'plain'
+    return df
 
 
 def summary_table(df: pd.DataFrame) -> pd.DataFrame:
-    summary = df.groupby('condition')[METRIC_COLS].agg(['mean', 'std', 'count'])
+    summary = df.groupby(['condition', 'technique'])[METRIC_COLS].agg(['mean', 'std', 'count'])
     summary.columns = ['_'.join(c) for c in summary.columns]
-    summary = summary.reset_index().sort_values('overall_score_mean')
+    summary = summary.reset_index().sort_values(['technique', 'overall_score_mean'])
     return summary
 
 
 def plot_metric_trends(df: pd.DataFrame, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     conditions_present = [c for c in CONDITION_LABELS if c in df['condition'].unique()]
+    techniques_present = [t for t in TECHNIQUE_LABELS if t in df['technique'].unique()]
     colors = plt.cm.tab10(np.linspace(0, 1, len(conditions_present)))
 
-    for metric in METRIC_COLS:
-        fig, ax = plt.subplots(figsize=(9, 5))
-        for color, condition in zip(colors, conditions_present):
-            sub = df[df['condition'] == condition].sort_values('roll')
-            ax.plot(sub['roll'], sub[metric], 'o-', color=color,
-                    label=CONDITION_LABELS[condition], linewidth=2, markersize=5)
-        ax.set_xlabel('Roll (week)')
-        ax.set_ylabel(metric)
-        ax.set_title(f'{metric} across rolls, by condition (lower = better)')
-        ax.legend(fontsize=8)
-        ax.grid(True, alpha=0.3, linestyle='--')
-        fig.tight_layout()
-        path = out_dir / f'trend_{metric}.png'
-        fig.savefig(path, dpi=150)
-        plt.close(fig)
-        print(f"  Saved trend plot: {path}")
+    for technique in techniques_present:
+        df_t = df[df['technique'] == technique]
+        for metric in METRIC_COLS:
+            fig, ax = plt.subplots(figsize=(9, 5))
+            for color, condition in zip(colors, conditions_present):
+                sub = df_t[df_t['condition'] == condition].sort_values('roll')
+                if sub.empty:
+                    continue
+                ax.plot(sub['roll'], sub[metric], 'o-', color=color,
+                        label=CONDITION_LABELS[condition], linewidth=2, markersize=5)
+            ax.set_xlabel('Roll (week)')
+            ax.set_ylabel(metric)
+            ax.set_title(f'{metric} across rolls, by condition '
+                         f'[{TECHNIQUE_LABELS[technique]}] (lower = better)')
+            ax.legend(fontsize=8)
+            ax.grid(True, alpha=0.3, linestyle='--')
+            fig.tight_layout()
+            path = out_dir / f'trend_{metric}_{technique}.png'
+            fig.savefig(path, dpi=150)
+            plt.close(fig)
+            print(f"  Saved trend plot: {path}")
 
 
 def paired_wilcoxon(df: pd.DataFrame) -> pd.DataFrame:
     rows = []
-    for cond_a, cond_b in PAIRED_COMPARISONS:
-        if cond_a not in df['condition'].unique() or cond_b not in df['condition'].unique():
-            print(f"  Skipping {cond_a} vs {cond_b}: one or both conditions not yet trained.")
-            continue
-        a = df[df['condition'] == cond_a].set_index('roll')
-        b = df[df['condition'] == cond_b].set_index('roll')
-        common_rolls = a.index.intersection(b.index)
-        if len(common_rolls) < 3:
-            print(f"  Skipping {cond_a} vs {cond_b}: only {len(common_rolls)} common rolls (<3).")
-            continue
-        for metric in METRIC_COLS:
-            a_vals = a.loc[common_rolls, metric]
-            b_vals = b.loc[common_rolls, metric]
-            diff = a_vals.values - b_vals.values
-            if np.allclose(diff, 0):
-                stat, pval = np.nan, 1.0
-            else:
-                stat, pval = stats.wilcoxon(a_vals, b_vals)
-            rows.append({
-                'condition_a': cond_a, 'condition_b': cond_b, 'metric': metric,
-                'n_rolls': len(common_rolls),
-                'mean_a': a_vals.mean(), 'mean_b': b_vals.mean(),
-                'mean_diff_a_minus_b': diff.mean(),
-                'wilcoxon_stat': stat, 'wilcoxon_pvalue': pval,
-                'a_better': diff.mean() < 0,  # lower = better
-            })
+    techniques_present = [t for t in TECHNIQUE_LABELS if t in df['technique'].unique()]
+    for technique in techniques_present:
+        df_t = df[df['technique'] == technique]
+        for cond_a, cond_b in PAIRED_COMPARISONS:
+            if cond_a not in df_t['condition'].unique() or cond_b not in df_t['condition'].unique():
+                print(f"  [{technique}] Skipping {cond_a} vs {cond_b}: one or both conditions not yet trained.")
+                continue
+            a = df_t[df_t['condition'] == cond_a].set_index('roll')
+            b = df_t[df_t['condition'] == cond_b].set_index('roll')
+            common_rolls = a.index.intersection(b.index)
+            if len(common_rolls) < 3:
+                print(f"  [{technique}] Skipping {cond_a} vs {cond_b}: only {len(common_rolls)} common rolls (<3).")
+                continue
+            for metric in METRIC_COLS:
+                a_vals = a.loc[common_rolls, metric]
+                b_vals = b.loc[common_rolls, metric]
+                diff = a_vals.values - b_vals.values
+                if np.allclose(diff, 0):
+                    stat, pval = np.nan, 1.0
+                else:
+                    stat, pval = stats.wilcoxon(a_vals, b_vals)
+                rows.append({
+                    'technique': technique,
+                    'condition_a': cond_a, 'condition_b': cond_b, 'metric': metric,
+                    'n_rolls': len(common_rolls),
+                    'mean_a': a_vals.mean(), 'mean_b': b_vals.mean(),
+                    'mean_diff_a_minus_b': diff.mean(),
+                    'wilcoxon_stat': stat, 'wilcoxon_pvalue': pval,
+                    'a_better': diff.mean() < 0,  # lower = better
+                })
     return pd.DataFrame(rows)
 
 
@@ -138,10 +161,11 @@ def main():
 
     df = load_results()
     print(f"\nLoaded {len(df)} rows across conditions: {sorted(df['condition'].unique().tolist())}")
+    print(f"Techniques present: {sorted(df['technique'].unique().tolist())}")
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     summary = summary_table(df)
-    print("\n--- Summary (mean +/- std across rolls, sorted by overall_score) ---")
+    print("\n--- Summary (mean +/- std across rolls, by technique, sorted by overall_score) ---")
     print(summary.to_string(index=False))
     summary.to_csv(RESULTS_DIR / 'condition_summary.csv', index=False)
 
