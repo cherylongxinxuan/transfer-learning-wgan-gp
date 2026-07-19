@@ -83,12 +83,29 @@ os.environ.setdefault('TF_CUDNN_DETERMINISM', '1')
 from experiments.configs import finetune_3m_config as cfg
 sys.modules['config'] = cfg
 
+import gc
 import numpy as np
 import pandas as pd
+import tensorflow as tf
 from src.environments import WGANSimulator
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
 from experiments.utils.scoring import compute_score
+
+
+def _release_tf_memory() -> None:
+    """Free the Keras backend session + force a GC pass. Without this, the
+    ~300+ WGANSimulator instances this script constructs across a full run
+    (2 per roll: one to train, one to evaluate) each leave behind a traced
+    @tf.function/XLA-compiled graph that never gets reclaimed -- memory grows
+    roughly linearly with "models built so far" until the OOM killer steps
+    in (confirmed via /var/log/kern.log during a real full-scale run: the
+    process reached ~30.6GB RSS on a 31GB machine before being killed, about
+    150 models deep). Safe to call between rolls because nothing here holds
+    a live reference to a previous roll's model object across the loop
+    boundary -- every roll reloads its source weights fresh from a file path."""
+    tf.keras.backend.clear_session()
+    gc.collect()
 
 
 # ─────────────────────────────────────────────
@@ -279,6 +296,7 @@ def pretrain_meta_native() -> tuple:
         source_data=meta_1y_prices, artifact_dir=native_dir, run_name='meta_native_pretrain',
         n_iterations=META_NATIVE_PRETRAIN_ITERS,
     )
+    _release_tf_memory()
     return native_dir, 'meta_native_pretrain'
 
 
@@ -298,6 +316,7 @@ def run_condition_1_meta_only_rolling(technique: str, native_ckpt: tuple) -> lis
         eval_trainer.simulator = eval_trainer.load_trained_model(artifact_dir, run_name)
         rows.append(evaluate_roll(eval_trainer, k, condition, technique))
         prior_dir, prior_name = artifact_dir, run_name
+        _release_tf_memory()
     return rows
 
 
@@ -314,7 +333,9 @@ def run_condition_2_static_spatial(technique: str) -> list:
     trainer = TLTrainer(seed=tl_cfg.TL_EVAL_SEED)
     trainer.simulator = trainer.load_trained_model(ckpt_dir, ckpt_name)
 
-    return [evaluate_roll(trainer, k, condition, technique) for k in range(N_ROLLS)]
+    rows = [evaluate_roll(trainer, k, condition, technique) for k in range(N_ROLLS)]
+    _release_tf_memory()
+    return rows
 
 
 # ─────────────────────────────────────────────
@@ -349,6 +370,7 @@ def run_condition_3_temporal_only_rolling(technique: str) -> list:
         eval_trainer.simulator = eval_trainer.load_trained_model(artifact_dir, run_name)
         rows.append(evaluate_roll(eval_trainer, k, condition, technique))
         prior_dir, prior_name = artifact_dir, run_name
+        _release_tf_memory()
     return rows
 
 
@@ -376,6 +398,7 @@ def roll_aapl_forward() -> dict:
         checkpoints[k] = (artifact_dir, run_name)
         prior_dir, prior_name = artifact_dir, run_name
         print(f"    [aapl_rolling roll {k}] -> {artifact_dir}")
+        _release_tf_memory()
     return checkpoints
 
 
@@ -408,6 +431,7 @@ def run_condition_4_combined_l2sp(technique: str, aapl_checkpoints: dict) -> lis
         eval_trainer.simulator = eval_trainer.load_trained_model(artifact_dir, run_name)
         rows.append(evaluate_roll(eval_trainer, k, condition, technique))
         prior_meta_dir, prior_meta_name = artifact_dir, run_name
+        _release_tf_memory()
     return rows
 
 
@@ -460,12 +484,39 @@ def run_condition_5_combined_weight_avg(technique: str, aapl_checkpoints: dict) 
         eval_trainer.simulator = eval_trainer.load_trained_model(artifact_dir, run_name)
         rows.append(evaluate_roll(eval_trainer, k, condition, technique))
         prior_meta_dir, prior_meta_name = artifact_dir, run_name
+        _release_tf_memory()
     return rows
 
 
 # ─────────────────────────────────────────────
 # Main
 # ─────────────────────────────────────────────
+
+def save_results(rows: list) -> None:
+    """Merge `rows` into the on-disk results CSV, keyed on (condition,
+    technique) pairs (so reruns of the same pair overwrite it, and everything
+    else is left alone) -- called after EVERY condition finishes, not just
+    once at the very end of main(), so a crash partway through the full run
+    doesn't lose already-completed conditions' aggregated results (only the
+    per-roll .npz/.npy files used to survive a crash before; see the OOM
+    postmortem in the module docstring / project plan)."""
+    if not rows:
+        return
+    df = pd.DataFrame(rows)
+    out_csv = RESULTS_DIR / 'all_conditions_per_roll_results.csv'
+    if out_csv.exists():
+        existing = pd.read_csv(out_csv)
+        if 'technique' not in existing.columns:
+            # Older single-technique results predate this column -- treat
+            # them all as 'plain' rather than dropping them silently.
+            existing['technique'] = 'plain'
+        new_keys = set(map(tuple, df[['condition', 'technique']].drop_duplicates().values.tolist()))
+        existing_keys = existing[['condition', 'technique']].apply(tuple, axis=1)
+        existing = existing[~existing_keys.isin(new_keys)]
+        df = pd.concat([existing, df], ignore_index=True)
+    df.to_csv(out_csv, index=False)
+    print(f"  [saved] {out_csv} ({len(df)} total rows)")
+
 
 def main(conditions=None, n_rolls=None, techniques=None):
     """conditions: optional list of ints (1-5) to run only a subset, e.g.
@@ -486,50 +537,32 @@ def main(conditions=None, n_rolls=None, techniques=None):
     print("="*90)
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    all_rows = []
 
     if 1 in conditions:
         native_ckpt = pretrain_meta_native()
         for technique in techniques:
-            all_rows += run_condition_1_meta_only_rolling(technique, native_ckpt)
+            save_results(run_condition_1_meta_only_rolling(technique, native_ckpt))
     if 2 in conditions:
         for technique in techniques:
-            all_rows += run_condition_2_static_spatial(technique)
+            save_results(run_condition_2_static_spatial(technique))
     if 3 in conditions:
         for technique in techniques:
-            all_rows += run_condition_3_temporal_only_rolling(technique)
+            save_results(run_condition_3_temporal_only_rolling(technique))
 
     aapl_checkpoints = None
     if 4 in conditions or 5 in conditions:
         aapl_checkpoints = roll_aapl_forward()
     if 4 in conditions:
         for technique in techniques:
-            all_rows += run_condition_4_combined_l2sp(technique, aapl_checkpoints)
+            save_results(run_condition_4_combined_l2sp(technique, aapl_checkpoints))
     if 5 in conditions:
         for technique in techniques:
-            all_rows += run_condition_5_combined_weight_avg(technique, aapl_checkpoints)
-
-    df = pd.DataFrame(all_rows)
-    out_csv = RESULTS_DIR / 'all_conditions_per_roll_results.csv'
-    if out_csv.exists():
-        # Merge with any previously-run (condition, technique) pairs (e.g. a
-        # pilot run) rather than clobbering them, so partial/incremental runs
-        # accumulate.
-        existing = pd.read_csv(out_csv)
-        if 'technique' not in existing.columns:
-            # Older single-technique results predate this column -- treat
-            # them all as 'plain' rather than dropping them silently.
-            existing['technique'] = 'plain'
-        new_keys = set(map(tuple, df[['condition', 'technique']].drop_duplicates().values.tolist()))
-        existing_keys = existing[['condition', 'technique']].apply(tuple, axis=1)
-        existing = existing[~existing_keys.isin(new_keys)]
-        df = pd.concat([existing, df], ignore_index=True)
-    df.to_csv(out_csv, index=False)
+            save_results(run_condition_5_combined_weight_avg(technique, aapl_checkpoints))
 
     print(f"\n{'='*90}")
     print("✓ ROLLING-WINDOW TRAINING COMPLETE")
     print(f"{'='*90}")
-    print(f"\nResults: {out_csv}")
+    print(f"\nResults: {RESULTS_DIR / 'all_conditions_per_roll_results.csv'}")
     print("\nNext step: python experiments/31_compare_temporal_rolling.py")
 
 
