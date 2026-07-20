@@ -314,16 +314,23 @@ class WGANSimulator(BaseMarketSimulator):
             use_ada: Enable Adversarial Data Augmentation (Gaussian noise during training)
             ada_p: Probability of applying noise to each sample (0.0 to 1.0)
             ada_noise: Standard deviation of Gaussian noise to add
-            anchor_g_weights: Optional list of tf.constant tensors matching
-                g_net.trainable_variables' structure (e.g. from
-                TLTrainer.get_generator_trainable_snapshot()). When set, an
-                L2-SP penalty (Li et al. 2018) anchors the generator's
-                trainable weights toward these values during training --
-                used by Expansion 2's rolling-window temporal-transfer
-                ensemble to combine a second (e.g. source-domain) model's
-                weights into this generator's training without literally
-                averaging weights. None (default) = no anchor, unchanged
-                behaviour from before.
+            anchor_g_weights: Optional PER-LAYER snapshot of a second model's
+                generator weights (e.g. from
+                TLTrainer.get_generator_trainable_snapshot()) -- a list
+                aligned to g_net.layers, each entry that layer's full
+                get_weights() as tf.constant tensors (or [] for layers with
+                no weights). NOT a flat trainable_variables list: which
+                layers end up trainable varies by TL technique (Shallow-
+                Freeze/Reinit-Last-K freeze most of the model before
+                training even starts), so matching must be done per-layer,
+                filtered to currently-trainable weights, not by a fixed
+                flat-list zip. When set, an L2-SP penalty (Li et al. 2018)
+                anchors the generator's trainable weights toward these
+                values during training -- used by Expansion 2's rolling-
+                window temporal-transfer ensemble to combine a second (e.g.
+                source-domain) model's weights into this generator's
+                training without literally averaging weights. None
+                (default) = no anchor, unchanged behaviour from before.
             l2sp_lambda: Weight of the L2-SP anchor penalty. Ignored if
                 anchor_g_weights is None.
         """
@@ -495,15 +502,27 @@ class WGANSimulator(BaseMarketSimulator):
             # L2-SP anchor (Expansion 2, Li et al. 2018): pulls trainable weights
             # toward a second model's snapshot (e.g. a rolling-updated source
             # model) instead of literally averaging weights. self.anchor_g_weights
-            # is a static Python attribute (None or a fixed-length list) for the
-            # lifetime of this instance, so this branch is resolved once at
-            # trace time -- no retracing risk from the guard itself.
+            # is a static Python attribute (None or a fixed-length per-layer
+            # snapshot) for the lifetime of this instance, so this branch and
+            # the loop below are resolved once at trace time -- no retracing
+            # risk. Matched by LAYER INDEX, not a flat zip against
+            # trainable_variables: anchor_g_weights is always a snapshot of
+            # the FULL (unfrozen) source model, but self.g_net may have most
+            # layers frozen (Shallow-Freeze, Reinit-Last-K) -- zipping the
+            # (shorter, differently-starting) trainable_variables list
+            # against the full anchor list silently misaligned them and
+            # crashed with a shape mismatch the first time this combination
+            # was actually exercised (L2-SP + a frozen-layer technique).
             if self.anchor_g_weights is not None:
-                l2sp_term = tf.add_n([
-                    tf.reduce_sum(tf.square(v - a))
-                    for v, a in zip(self.g_net.trainable_variables, self.anchor_g_weights)
-                ])
-                g_loss = g_loss + self.l2sp_lambda * l2sp_term
+                l2sp_terms = []
+                for layer, anchor_weights in zip(self.g_net.layers, self.anchor_g_weights):
+                    if not anchor_weights:
+                        continue
+                    for w, a in zip(layer.weights, anchor_weights):
+                        if w.trainable:
+                            l2sp_terms.append(tf.reduce_sum(tf.square(w - a)))
+                if l2sp_terms:
+                    g_loss = g_loss + self.l2sp_lambda * tf.add_n(l2sp_terms)
         self.g_opt.apply_gradients(
             zip(tape.gradient(g_loss, self.g_net.trainable_variables), self.g_net.trainable_variables))
 

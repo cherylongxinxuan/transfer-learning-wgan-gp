@@ -394,6 +394,46 @@ class TLTrainer:
         for phase in range(n_unfreeze_steps + 1):
             freeze_index = self._compute_unfreeze_phase_index(phase, n_gen_layers, n_unfreeze_steps)
 
+            if phase > 0:
+                # Rebuild a fresh simulator for this phase so _train_step
+                # retraces with the correct frozen/trainable split baked in
+                # from the start. _train_step is a @tf.function that traces
+                # ONCE per instance and reuses that trace for later calls
+                # with the same input signature -- toggling layer.trainable
+                # on the SAME already-trained instance (what this code did
+                # before this fix) silently had NO effect on the actual
+                # gradient computation, since the compiled graph was already
+                # fixed to phase 0's (all-trainable) variable set. Confirmed
+                # directly: freezing every layer on an already-traced
+                # simulator and re-calling _train_step still updated the
+                # "frozen" weights. This mirrors exactly how Shallow-Freeze/
+                # Reinit-Last-K already work correctly -- freeze applied to
+                # a fresh instance BEFORE its first training call -- and
+                # carries forward the previous phase's trained weights via
+                # get_weights()/set_weights(), so no learning is lost.
+                # freeze_index, iteration allocation, and learning rate are
+                # completely unchanged; only the optimizer resets at each
+                # phase boundary now, which is an unavoidable consequence of
+                # the freeze actually taking effect for the first time, not
+                # a new design choice (optimizer continuity across phases
+                # was never actually being exercised before, since gradients
+                # only ever flowed to phase 0's variable set regardless of
+                # phase).
+                prior_g_weights = self.simulator.g_net.get_weights()
+                prior_c_weights = self.simulator.c_net.get_weights()
+                self.simulator = WGANSimulator(
+                    rng=self.rng,
+                    artifact_dir=artifact_dir,
+                    run_name=run_name,
+                    use_ada=use_ada,
+                    ada_p=ada_p,
+                    ada_noise=ada_noise,
+                    anchor_g_weights=anchor_g_weights,
+                    l2sp_lambda=l2sp_lambda,
+                )
+                self.simulator.g_net.set_weights(prior_g_weights)
+                self.simulator.c_net.set_weights(prior_c_weights)
+
             for i, layer in enumerate(self.simulator.g_net.layers):
                 layer.trainable = (i >= freeze_index)
 
@@ -684,16 +724,28 @@ class TLTrainer:
 
     def get_generator_trainable_snapshot(self, artifact_dir, run_name):
         """
-        Load a trained generator's weights and return its trainable_variables
-        as plain tf.constant snapshots, detached from the live model. Used as
-        an L2-SP anchor (Li et al. 2018) in another WGANSimulator's
-        _train_step -- see WGANSimulator's anchor_g_weights/l2sp_lambda
-        constructor params.
+        Load a trained generator's weights and return a PER-LAYER snapshot
+        (aligned to g_net.layers, each entry that layer's full get_weights()
+        as tf.constant tensors), detached from the live model. Used as an
+        L2-SP anchor (Li et al. 2018) in another WGANSimulator's _train_step
+        -- see WGANSimulator's anchor_g_weights/l2sp_lambda constructor
+        params.
+
+        Deliberately NOT a flat trainable_variables list: this snapshot is
+        always taken from a fresh, fully-trainable model (this method loads
+        weights into a brand-new WGANSimulator), but the model it gets
+        anchored onto may have most layers frozen (Shallow-Freeze,
+        Reinit-Last-K) -- a flat trainable_variables-vs-trainable_variables
+        zip silently misaligns as soon as the two models have a different
+        set of trainable layers (confirmed: this crashed with a shape
+        mismatch the first time L2-SP was combined with a frozen-layer
+        technique). Per-layer indexing is stable regardless of which layers
+        end up trainable on the receiving end.
         """
         gen_path = os.path.join(artifact_dir, f'{run_name}_generator.weights.h5')
         anchor_sim = WGANSimulator(rng=self.rng)
         anchor_sim.g_net.load_weights(gen_path)
-        return [tf.constant(v.numpy()) for v in anchor_sim.g_net.trainable_variables]
+        return [[tf.constant(w) for w in layer.get_weights()] for layer in anchor_sim.g_net.layers]
 
     def generate_samples(self, context_prices, n_samples=10000, align_distribution=False):
         """
