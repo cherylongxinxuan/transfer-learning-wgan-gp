@@ -8,6 +8,7 @@ Manages the complete TL workflow:
 """
 
 import sys
+import gc
 from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent.parent))
 
@@ -421,6 +422,18 @@ class TLTrainer:
                 # phase).
                 prior_g_weights = self.simulator.g_net.get_weights()
                 prior_c_weights = self.simulator.c_net.get_weights()
+                # Release the previous phase's simulator/traced graph before
+                # building the next one -- rebuilding per phase (the fix
+                # above) means PU now constructs up to n_unfreeze_steps+1
+                # WGANSimulator instances per roll instead of 1, and nothing
+                # released the earlier ones between phases (the caller's
+                # per-roll _release_tf_memory() only fires once per roll,
+                # after this whole method returns) -- confirmed this
+                # reintroduced the same OOM failure mode fixed earlier
+                # (fresh kern.log entries, ~29GB RSS, right when PU runs).
+                del self.simulator
+                tf.keras.backend.clear_session()
+                gc.collect()
                 self.simulator = WGANSimulator(
                     rng=self.rng,
                     artifact_dir=artifact_dir,
