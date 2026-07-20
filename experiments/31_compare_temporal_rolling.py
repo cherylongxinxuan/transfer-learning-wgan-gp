@@ -66,6 +66,14 @@ SYN_RETURNS_RE = re.compile(r'^(?P<technique>[a-z]+)_roll(?P<roll>\d+)_synthetic
 METRIC_COLS = ['ks_statistic', 'wasserstein_distance', 'mean_error',
                'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
 
+# Strict one-week-ahead metrics (see score_oneweek() in 30_train_temporal_rolling.py)
+# -- scored against each roll's own real one-week-ahead slice (~4-5 daily
+# returns) rather than the fixed holdout METRIC_COLS above uses, so only the
+# 4 metrics still meaningful at that sample size are present; no acf_mae/
+# vol_acf_mae equivalent.
+ONEWEEK_METRIC_COLS = ['oneweek_ks_statistic', 'oneweek_wasserstein_distance',
+                       'oneweek_mean_error', 'oneweek_std_error', 'oneweek_overall_score']
+
 CONDITION_LABELS = {
     'meta_only_rolling':       'META-only rolling (no transfer)',
     'static_spatial_baseline': 'Static spatial (no rolling)',
@@ -220,21 +228,25 @@ def plot_distribution_evolution(condition: str, technique: str, holdout_returns:
 
 
 def summary_table(df: pd.DataFrame) -> pd.DataFrame:
-    summary = df.groupby(['condition', 'technique'])[METRIC_COLS].agg(['mean', 'std', 'count'])
+    cols = [c for c in METRIC_COLS + ONEWEEK_METRIC_COLS if c in df.columns]
+    summary = df.groupby(['condition', 'technique'])[cols].agg(['mean', 'std', 'count'])
     summary.columns = ['_'.join(c) for c in summary.columns]
     summary = summary.reset_index().sort_values(['technique', 'overall_score_mean'])
     return summary
 
 
-def plot_metric_trends(df: pd.DataFrame, out_dir: Path) -> None:
+def plot_metric_trends(df: pd.DataFrame, out_dir: Path, metric_cols: list = None,
+                        prefix: str = 'trend') -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
+    metric_cols = metric_cols or METRIC_COLS
+    metric_cols = [m for m in metric_cols if m in df.columns]
     conditions_present = [c for c in CONDITION_LABELS if c in df['condition'].unique()]
     techniques_present = [t for t in TECHNIQUE_LABELS if t in df['technique'].unique()]
     colors = plt.cm.tab10(np.linspace(0, 1, len(conditions_present)))
 
     for technique in techniques_present:
         df_t = df[df['technique'] == technique]
-        for metric in METRIC_COLS:
+        for metric in metric_cols:
             fig, ax = plt.subplots(figsize=(9, 5))
             for color, condition in zip(colors, conditions_present):
                 sub = df_t[df_t['condition'] == condition].sort_values('roll')
@@ -249,7 +261,7 @@ def plot_metric_trends(df: pd.DataFrame, out_dir: Path) -> None:
             ax.legend(fontsize=8)
             ax.grid(True, alpha=0.3, linestyle='--')
             fig.tight_layout()
-            path = out_dir / f'trend_{metric}_{technique}.png'
+            path = out_dir / f'{prefix}_{metric}_{technique}.png'
             fig.savefig(path, dpi=150)
             plt.close(fig)
             print(f"  Saved trend plot: {path}")
@@ -326,8 +338,11 @@ def main(condition_filter=None, technique_filter=None):
     print(summary.to_string(index=False))
     summary.to_csv(RESULTS_DIR / 'condition_summary.csv', index=False)
 
-    print("\n--- Per-roll trend plots ---")
+    print("\n--- Per-roll trend plots (vs. fixed holdout) ---")
     plot_metric_trends(df, PLOTS_DIR)
+
+    print("\n--- Per-roll trend plots (vs. one-week-ahead slice) ---")
+    plot_metric_trends(df, PLOTS_DIR, metric_cols=ONEWEEK_METRIC_COLS, prefix='trend_oneweek')
 
     print("\n--- Paired Wilcoxon comparisons (roll-by-roll) ---")
     pw = paired_wilcoxon(df)

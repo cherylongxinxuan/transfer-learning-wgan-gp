@@ -90,7 +90,7 @@ import tensorflow as tf
 from src.environments import WGANSimulator
 from experiments.utils.tl_trainer import TLTrainer
 from experiments.utils.evaluation import StylizedFactsEvaluator
-from experiments.utils.scoring import compute_score
+from experiments.utils.scoring import compute_score, ONE_WEEK_METRIC_TARGETS
 
 
 def _release_tf_memory() -> None:
@@ -248,11 +248,44 @@ def write_pseudo_source_checkpoint(g_weights, c_weights, out_dir: str, out_name:
 # Evaluation
 # ─────────────────────────────────────────────
 
+def score_oneweek(oneweek_real_returns: np.ndarray, syn_returns: np.ndarray) -> dict:
+    """Strict one-week-ahead score: real returns are the actual week
+    immediately following this roll's training window (not the distant fixed
+    holdout) -- this is the "more realistic test" the rolling design is
+    actually meant to enable. Only ~5 daily returns though, so restricted to
+    the metrics that stay meaningful at that sample size: KS statistic,
+    Wasserstein distance, mean error, std error. Deliberately calls
+    distribution_metrics()/moment_metrics() directly rather than
+    evaluate_all() -- the ACF-based metrics need 50+ lags of data and
+    evaluate_all() would crash on a ~5-observation real sample the same way
+    the original one-week-eval design did before it was replaced with the
+    fixed holdout (see META_HOLDOUT_PATH's comment)."""
+    evaluator = StylizedFactsEvaluator()
+    metrics = evaluator.distribution_metrics(oneweek_real_returns, syn_returns)
+    metrics.update(evaluator.moment_metrics(oneweek_real_returns, syn_returns))
+    return {
+        'oneweek_n_real_returns': len(oneweek_real_returns),
+        'oneweek_ks_statistic': float(metrics.get('ks_statistic', np.nan)),
+        'oneweek_wasserstein_distance': float(metrics.get('wasserstein_distance', np.nan)),
+        'oneweek_mean_error': float(metrics.get('mean_error', np.nan)),
+        'oneweek_std_error': float(metrics.get('std_error', np.nan)),
+        'oneweek_overall_score': compute_score(metrics, metric_targets=ONE_WEEK_METRIC_TARGETS),
+    }
+
+
 def evaluate_roll(trainer: TLTrainer, k: int, condition: str, technique: str) -> dict:
     """Generate synthetic returns using roll k's own training window as
-    context, score against the FIXED existing META holdout (Oct-Dec 2022 --
-    see META_HOLDOUT_PATH's comment for why not the one-week-ahead slice),
-    save the raw metrics + synthetic returns, and return a flat metrics row."""
+    context, then score them TWO ways:
+      1. Against the FIXED existing META holdout (Oct-Dec 2022) -- full
+         6-metric stylized-facts battery, statistically robust (~63 real
+         returns), comparable to the rest of the study. See
+         META_HOLDOUT_PATH's comment for why this isn't the one-week-ahead
+         slice.
+      2. Against roll k's own real one-week-ahead slice -- the genuine
+         walk-forward test matching the professor's actual "more realistic
+         test" rationale for the rolling design. See score_oneweek().
+    Saves the raw metrics + synthetic returns, and returns a flat row with
+    both sets of scores."""
     holdout_prices = trainer.load_price_data(META_HOLDOUT_PATH)
     holdout_returns = np.diff(np.log(holdout_prices))
     context_prices = trainer.load_price_data(roll_path('META', k))
@@ -274,8 +307,14 @@ def evaluate_roll(trainer: TLTrainer, k: int, condition: str, technique: str) ->
     for key in ('ks_statistic', 'wasserstein_distance', 'mean_error', 'std_error',
                 'acf_mae', 'vol_acf_mae', 'overall_score'):
         row[key] = float(metrics.get(key, np.nan))
+
+    oneweek_prices = trainer.load_price_data(roll_path('META', k, eval_slice=True))
+    oneweek_returns = np.diff(np.log(oneweek_prices))
+    row.update(score_oneweek(oneweek_returns, syn_returns))
+
     print(f"    [{condition}/{technique} roll {k}] overall_score={row['overall_score']:.4f}  "
-          f"KS={row['ks_statistic']:.4f}")
+          f"KS={row['ks_statistic']:.4f}  |  oneweek_score={row['oneweek_overall_score']:.4f} "
+          f"(n={row['oneweek_n_real_returns']})")
     return row
 
 

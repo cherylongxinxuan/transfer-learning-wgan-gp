@@ -25,12 +25,26 @@ METRIC_TARGETS = {
     'vol_acf_mae':          0.05,
 }
 
+# Subset used for scoring against a real sample too small for the ACF-based
+# metrics to be meaningful (e.g. a single week ~= 5 daily returns -- the
+# stylized-facts autocorrelation metrics need 50+ lags of data, so acf_mae/
+# vol_acf_mae are excluded here rather than computed on garbage-small n).
+# See experiments/30_train_temporal_rolling.py's one-week-ahead evaluation.
+ONE_WEEK_METRIC_TARGETS = {
+    'ks_statistic':         0.1,
+    'wasserstein_distance': 0.05,
+    'mean_error':           0.01,
+    'std_error':            0.02,
+}
 
-def compute_score(metrics: dict) -> float:
-    """Normalised average over all 6 metrics, each capped at 1.0. Lower is better."""
+
+def compute_score(metrics: dict, metric_targets: dict = None) -> float:
+    """Normalised average over `metric_targets` (default: all 6 stylized-facts
+    metrics, METRIC_TARGETS), each capped at 1.0. Lower is better."""
+    targets = metric_targets if metric_targets is not None else METRIC_TARGETS
     scores = [
         min(metrics.get(k, float('inf')) / t, 1.0)
-        for k, t in METRIC_TARGETS.items()
+        for k, t in targets.items()
         if not np.isnan(metrics.get(k, float('nan')))
     ]
     return float(np.mean(scores)) if scores else float('inf')
