@@ -109,6 +109,31 @@ def download_all():
     print(f"\n✓ All prices saved to: {RAW_DIR}\n")
 
 
+BASKET_DIR = RAW_DIR / "basket"
+
+
+def download_basket(tickers: list, start: str, end: str, out_dir: Path = BASKET_DIR) -> None:
+    """Download price windows for a basket of source tickers (Expansion 3:
+    multi-stock pretrained source). Uses the SAME date window as AAPL/META's
+    existing 1-year data (start/end passed in, expected to match
+    AAPL_1Y_START/SPLIT above) so basket-pretrained results are directly
+    comparable to the existing single-source AAPL baseline.
+
+    Output paths (fixed, self-contained -- no dependency on Expansion 1/2's
+    episodes.py or rolling-window infra):
+      data/raw/prices/basket/{ticker}_1y.csv
+    """
+    print("\n" + "="*60)
+    print(f"DOWNLOADING BASKET: {tickers} ({start} -> {end})")
+    print("="*60 + "\n")
+
+    for ticker in tickers:
+        out_path = out_dir / f"{ticker}_1y.csv"
+        download_window(ticker, start, end, out_path)
+
+    print(f"\n✓ All basket prices saved to: {out_dir}\n")
+
+
 # ─────────────────────────────────────────────
 # Log-return conversion
 # ─────────────────────────────────────────────
@@ -159,8 +184,31 @@ def compute_logrets():
 
 
 def main():
-    download_all()
-    compute_logrets()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--basket", action="store_true",
+        help=(
+            "Download Expansion 3's basket source tickers (MSFT, GOOGL, AMZN, "
+            "NVDA, XOM), same Oct 2021-Sep 2022 window as AAPL/META's existing "
+            "1-year data, instead of the original study window. Omit to keep "
+            "the default behaviour (download_all() + compute_logrets(), "
+            "unchanged)."
+        ),
+    )
+    args = parser.parse_args()
+
+    if args.basket:
+        AAPL_1Y_START = "2021-10-01"
+        SPLIT = "2022-10-01"
+        BASKET_TICKERS = ["MSFT", "GOOGL", "AMZN", "NVDA", "XOM"]
+        download_basket(BASKET_TICKERS, AAPL_1Y_START, SPLIT)
+        print("\nNote: log-return conversion is skipped for basket data (the "
+              "trainer recomputes log-returns from raw prices directly; see "
+              "src/environments.py::WGANSimulator.train_multi_source()).")
+    else:
+        download_all()
+        compute_logrets()
 
     print("="*60)
     print("DATA PREPARATION COMPLETE")
