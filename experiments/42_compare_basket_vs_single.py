@@ -18,6 +18,13 @@ Reads `results/basket_source/all_cells_results.csv` (produced by
      d(p_S, p_T) is small" as an actual measurement instead of an assertion.
      Only 3 data points (one per condition), so this is a reported
      observation, not a statistical test.
+  4. Distribution and ACF comparison plots, one set per (technique,
+     data_amount), overlaying all 3 conditions' synthetic returns against the
+     real holdout -- using the SAME plot_distribution_comparison() /
+     plot_distribution_multivariant_sidebyside() / plot_acf_multivariant_sidebyside()
+     utilities every other compare script in this study already uses
+     (02_finetune_baseline.py, 09_compare_sf.py, etc.), reusing each cell's
+     already-saved synthetic_returns.npy / metrics.npz -- no regeneration.
 
 Safe to run after only some cells have been trained -- skips whatever isn't
 present yet.
@@ -36,18 +43,30 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
+from experiments.configs import tl_config as tl_cfg
+from experiments.utils.visualization import (
+    plot_distribution_comparison,
+    plot_distribution_multivariant_sidebyside,
+    plot_acf_multivariant_sidebyside,
+)
+
 RESULTS_DIR = Path('results/basket_source')
 PLOTS_DIR = Path('plots/basket_source')
 RAW_DIR = Path('data/raw/prices')
 BASKET_DIR = RAW_DIR / 'basket'
+META_HOLDOUT_PATH = RAW_DIR / 'META_holdout.csv'
 
 METRIC_COLS = ['ks_statistic', 'wasserstein_distance', 'mean_error',
                'std_error', 'acf_mae', 'vol_acf_mae', 'overall_score']
 
 CONDITION_LABELS = {
-    'single_source_aapl': 'Single-source (AAPL only)',
-    'basket_homogeneous': 'Basket: in-sector tech',
-    'basket_mixed':        'Basket: + out-of-sector (XOM)',
+    # First word of each label must be distinct: plot_distribution_multivariant_sidebyside()
+    # (experiments/utils/visualization.py) derives each panel's short title from
+    # name.split()[0] -- labels sharing a first word (e.g. both starting "Basket:")
+    # collide into the same panel title.
+    'single_source_aapl': 'AAPL-only (single source)',
+    'basket_homogeneous': 'Homogeneous basket (in-sector)',
+    'basket_mixed':        'Mixed basket (+XOM)',
 }
 
 TECHNIQUE_LABELS = {
@@ -175,6 +194,72 @@ def plot_transferability(trans_df: pd.DataFrame, out_dir: Path) -> None:
     print(f"  Saved: {path}")
 
 
+def load_holdout_returns() -> np.ndarray:
+    prices = pd.read_csv(META_HOLDOUT_PATH, index_col=0)['price'].to_numpy()
+    return np.diff(np.log(prices))
+
+
+def plot_distribution_and_acf_comparisons(df: pd.DataFrame, out_dir: Path) -> None:
+    """One set of plots per (technique, data_amount), overlaying all 3
+    conditions' synthetic returns against the real holdout -- reusing the
+    same visualization utilities every other compare script in this study
+    already uses, and each cell's already-saved synthetic_returns.npy /
+    metrics.npz (no regeneration, no re-evaluation)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    holdout_returns = load_holdout_returns()
+    techniques_present = [t for t in TECHNIQUE_LABELS if t in df['technique'].unique()]
+
+    for technique in techniques_present:
+        for data_amount in sorted(df['data_amount'].unique()):
+            cell_df = df[(df['technique'] == technique) & (df['data_amount'] == data_amount)]
+            conditions_here = [c for c in CONDITION_LABELS if c in cell_df['condition'].unique()]
+            if not conditions_here:
+                continue
+
+            syn_dict, acf_dict = {}, {}
+            for condition in conditions_here:
+                cell_dir = RESULTS_DIR / condition / technique / data_amount
+                syn_path = cell_dir / 'synthetic_returns.npy'
+                metrics_path = cell_dir / 'metrics.npz'
+                if not syn_path.exists() or not metrics_path.exists():
+                    continue
+                label = CONDITION_LABELS[condition]
+                syn_dict[label] = np.load(syn_path)
+                metrics = np.load(metrics_path)
+                if 'syn_acf' in metrics:
+                    acf_dict[label] = metrics['syn_acf']
+
+            if not syn_dict:
+                continue
+
+            suffix = f'{technique}_{data_amount}'
+            plot_distribution_comparison(
+                real_returns=holdout_returns, synthetic_dict=syn_dict,
+                title=f"Distribution Comparison -- {TECHNIQUE_LABELS[technique]}, {data_amount}",
+                bins=tl_cfg.TL_HISTOGRAM_BINS,
+                save_path=str(out_dir / f'distribution_overlay_{suffix}.png'),
+            )
+            print(f"  Saved: {out_dir / f'distribution_overlay_{suffix}.png'}")
+
+            plot_distribution_multivariant_sidebyside(
+                real_returns=holdout_returns, synthetic_dict=syn_dict,
+                title=f"Distribution Comparison (side-by-side) -- {TECHNIQUE_LABELS[technique]}, {data_amount}",
+                bins=tl_cfg.TL_HISTOGRAM_BINS,
+                save_path=str(out_dir / f'distribution_sidebyside_{suffix}.png'),
+            )
+            print(f"  Saved: {out_dir / f'distribution_sidebyside_{suffix}.png'}")
+
+            if acf_dict:
+                real_metrics_path = RESULTS_DIR / conditions_here[0] / technique / data_amount / 'metrics.npz'
+                real_acf = np.load(real_metrics_path)['real_acf']
+                plot_acf_multivariant_sidebyside(
+                    real_acf=real_acf, synthetic_acf_dict=acf_dict, max_lag=tl_cfg.TL_ACF_LAGS,
+                    title=f"ACF Comparison -- {TECHNIQUE_LABELS[technique]}, {data_amount}",
+                    save_path=str(out_dir / f'acf_sidebyside_{suffix}.png'),
+                )
+                print(f"  Saved: {out_dir / f'acf_sidebyside_{suffix}.png'}")
+
+
 def main():
     print("\n" + "="*90)
     print("42: COMPARE BASKET VS SINGLE-SOURCE PRETRAINING (Expansion 3)")
@@ -193,6 +278,9 @@ def main():
 
     print("\n--- Score-vs-data-amount plots ---")
     plot_score_vs_data_amount(df, PLOTS_DIR)
+
+    print("\n--- Distribution and ACF comparison plots ---")
+    plot_distribution_and_acf_comparisons(df, PLOTS_DIR)
 
     print("\n--- Transferability analysis (Wasserstein distance vs transfer quality) ---")
     trans_df = transferability_analysis(df)
