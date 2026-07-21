@@ -34,6 +34,14 @@ COLOR_MAP = {
     'PU + ADA':     '#00838F',   # teal
     'Reinit-K':     '#6A1B9A',   # deep purple
     'RK + ADA':     '#AD1457',   # deep pink
+    # Expansion 3 (multi-stock basket source) -- exact labels from
+    # experiments/42_compare_basket_vs_single.py's CONDITION_LABELS. Without
+    # these, all 3 fall through get_color()'s keyword matching (none contain
+    # 'sf'/'pu'/'rk'/'ada'/etc.) to the same default grey, making every
+    # condition indistinguishable on the same plot.
+    'AAPL-only (single source)':      '#F9A825',  # amber
+    'Homogeneous basket (in-sector)': '#00ACC1',  # cyan
+    'Mixed basket (+XOM)':            '#8D6E63',  # brown
 }
 
 
