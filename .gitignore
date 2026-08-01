@@ -9,6 +9,7 @@ wandb/
 references/
 *.log
 runs/
+plots/
 
 # Python junk
 __pycache__/

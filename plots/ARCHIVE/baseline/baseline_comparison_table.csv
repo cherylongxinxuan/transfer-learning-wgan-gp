@@ -1,7 +1,0 @@
-Metric,1y Finetune,3m Finetune
-KS Statistic,0.0976,0.1936
-Wasserstein Distance,0.0070,0.0107
-Mean Error,0.001771,0.002369
-Std Error,0.006775,0.016912
-ACF MAE,0.0838,0.1383
-Vol ACF MAE,0.0931,0.1143
