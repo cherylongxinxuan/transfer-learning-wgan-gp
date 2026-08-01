@@ -158,6 +158,47 @@ def download_episode(episode) -> None:
     print(f"\n✓ Episode {episode.id} prices saved to: {out_path.parent}\n")
 
 
+ROLLING_DIR = RAW_DIR / "temporal_transfer"
+
+
+def download_rolling_window(ticker: str, window_weeks: int, step_weeks: int, n_rolls: int,
+                             anchor_end_date: str, out_dir: Path = ROLLING_DIR) -> None:
+    """Download `n_rolls` rolling price windows for one ticker (Expansion 2:
+    rolling-window temporal transfer). Each roll spans `window_weeks` weeks;
+    consecutive rolls step forward `step_weeks` weeks. The LAST roll's window
+    ends exactly at `anchor_end_date`, so it lines up with an existing
+    static-baseline holdout boundary for direct comparison. Each roll also
+    gets a `step_weeks`-ahead evaluation slice immediately after its window.
+
+    Output paths (fixed, self-contained -- no dependency on Expansion 1's
+    episodes.py):
+      data/raw/prices/temporal_transfer/{ticker}_roll{k}.csv       (training window)
+      data/raw/prices/temporal_transfer/{ticker}_roll{k}_eval.csv  (one-step-ahead eval slice)
+    """
+    anchor_end = pd.Timestamp(anchor_end_date)
+
+    print("\n" + "="*60)
+    print(f"DOWNLOADING ROLLING WINDOWS: {ticker} "
+          f"({n_rolls} rolls, {window_weeks}w window, {step_weeks}w step)")
+    print("="*60 + "\n")
+
+    for k in range(n_rolls):
+        weeks_before_anchor = (n_rolls - 1 - k) * step_weeks
+        window_end = anchor_end - pd.Timedelta(weeks=weeks_before_anchor)
+        window_start = window_end - pd.Timedelta(weeks=window_weeks)
+        eval_end = window_end + pd.Timedelta(weeks=step_weeks)
+
+        train_path = out_dir / f"{ticker}_roll{k}.csv"
+        eval_path = out_dir / f"{ticker}_roll{k}_eval.csv"
+
+        download_window(ticker, window_start.strftime('%Y-%m-%d'),
+                         window_end.strftime('%Y-%m-%d'), train_path)
+        download_window(ticker, window_end.strftime('%Y-%m-%d'),
+                         eval_end.strftime('%Y-%m-%d'), eval_path)
+
+    print(f"\n✓ All {n_rolls} rolling windows for {ticker} saved to: {out_dir}\n")
+
+
 # ─────────────────────────────────────────────
 # Log-return conversion
 # ─────────────────────────────────────────────
@@ -218,9 +259,30 @@ def main():
             "downloaded via download_all() + compute_logrets(), unchanged)."
         ),
     )
+    parser.add_argument(
+        "--rolling", action="store_true",
+        help=(
+            "Download Expansion 2's rolling-window data (AAPL + META, "
+            "13-week window, 8 weekly rolls anchored at the existing "
+            "2022-10-01 split) instead of the original study window. "
+            "Omit to keep the default behaviour (download_all() + "
+            "compute_logrets(), unchanged)."
+        ),
+    )
     args = parser.parse_args()
 
-    if args.episode is None:
+    if args.rolling and args.episode is not None:
+        raise SystemExit("--rolling and --episode are mutually exclusive.")
+
+    if args.rolling:
+        WINDOW_WEEKS, STEP_WEEKS, N_ROLLS = 13, 1, 8
+        ANCHOR_END_DATE = "2022-10-01"  # matches the original study's split date
+        for ticker in ("AAPL", "META"):
+            download_rolling_window(ticker, WINDOW_WEEKS, STEP_WEEKS, N_ROLLS, ANCHOR_END_DATE)
+        print("\nNote: log-return conversion is skipped for rolling-window data "
+              "(the trainer recomputes log-returns from raw prices directly; "
+              "see src/environments.py::WGANSimulator.train()).")
+    elif args.episode is None:
         download_all()
         compute_logrets()
     elif args.episode == 0:

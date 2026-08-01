@@ -300,43 +300,67 @@ class HestonSimulator(BaseMarketSimulator):
 class WGANSimulator(BaseMarketSimulator):
     """A data-driven market simulator using a Wasserstein GAN with Gradient Penalty (WGAN-GP)."""
 
-    def __init__(self, rng, artifact_dir=None, run_name='default', critic_lr=None, 
-                 use_ada=False, ada_p=0.0, ada_noise=0.0):
+    def __init__(self, rng, artifact_dir=None, run_name='default', critic_lr=None,
+                 use_ada=False, ada_p=0.0, ada_noise=0.0,
+                 anchor_g_weights=None, l2sp_lambda=0.0):
         """Initialize the WGAN simulator with optional artifact saving and ADA.
-        
+
         Args:
             rng: Random number generator for reproducibility
-            artifact_dir: Directory to save training artifacts (weights, losses, plots). 
+            artifact_dir: Directory to save training artifacts (weights, losses, plots).
                          If None, artifacts are not saved.
             run_name: Name/label for this training run (used in saved filenames)
             critic_lr: Custom learning rate for critic optimizer (None = use cfg default)
             use_ada: Enable Adversarial Data Augmentation (Gaussian noise during training)
             ada_p: Probability of applying noise to each sample (0.0 to 1.0)
             ada_noise: Standard deviation of Gaussian noise to add
+            anchor_g_weights: Optional PER-LAYER snapshot of a second model's
+                generator weights (e.g. from
+                TLTrainer.get_generator_trainable_snapshot()) -- a list
+                aligned to g_net.layers, each entry that layer's full
+                get_weights() as tf.constant tensors (or [] for layers with
+                no weights). NOT a flat trainable_variables list: which
+                layers end up trainable varies by TL technique (Shallow-
+                Freeze/Reinit-Last-K freeze most of the model before
+                training even starts), so matching must be done per-layer,
+                filtered to currently-trainable weights, not by a fixed
+                flat-list zip. When set, an L2-SP penalty (Li et al. 2018)
+                anchors the generator's trainable weights toward these
+                values during training -- used by Expansion 2's rolling-
+                window temporal-transfer ensemble to combine a second (e.g.
+                source-domain) model's weights into this generator's
+                training without literally averaging weights. None
+                (default) = no anchor, unchanged behaviour from before.
+            l2sp_lambda: Weight of the L2-SP anchor penalty. Ignored if
+                anchor_g_weights is None.
         """
         super().__init__(rng)
         # Build generator (g_net) and critic (c_net) networks
         self.g_net = self._build_generator()
         self.c_net = self._build_critic()
-        
+
         # Set learning rates
         self.critic_lr = critic_lr or cfg.WGAN_CRITIC_LR
-        
+
         self.g_opt = tf.keras.optimizers.Adam(cfg.WGAN_GENERATOR_LR, .0, .9)
         self.c_opt = tf.keras.optimizers.Adam(self.critic_lr, .0, .9)
         self.scaler_x = RobustScaler()  # For scaling historical context
         self.scaler_y = RobustScaler()  # For scaling future returns
-        
+
         # Artifact saving configuration
         self.artifact_dir = artifact_dir
         self.run_name = run_name
         if self.artifact_dir:
             Path(self.artifact_dir).mkdir(parents=True, exist_ok=True)
-        
+
         # ADA configuration (Adversarial Data Augmentation - Gaussian noise during training)
         self.use_ada = use_ada
         self.ada_p = ada_p
         self.ada_noise = ada_noise
+
+        # L2-SP anchor configuration (Expansion 2: rolling-window temporal transfer)
+        self.anchor_g_weights = anchor_g_weights
+        self.l2sp_lambda = l2sp_lambda
 
     @staticmethod
     def _build_generator():
@@ -475,9 +499,33 @@ class WGANSimulator(BaseMarketSimulator):
             fake_sequences = tf.concat([hist_batch, fake_future], axis=1)
             # Generator tries to minimize negative critic score (maximize realness)
             g_loss = -tf.reduce_mean(self.c_net(fake_sequences, training=True))
+            # L2-SP anchor (Expansion 2, Li et al. 2018): pulls trainable weights
+            # toward a second model's snapshot (e.g. a rolling-updated source
+            # model) instead of literally averaging weights. self.anchor_g_weights
+            # is a static Python attribute (None or a fixed-length per-layer
+            # snapshot) for the lifetime of this instance, so this branch and
+            # the loop below are resolved once at trace time -- no retracing
+            # risk. Matched by LAYER INDEX, not a flat zip against
+            # trainable_variables: anchor_g_weights is always a snapshot of
+            # the FULL (unfrozen) source model, but self.g_net may have most
+            # layers frozen (Shallow-Freeze, Reinit-Last-K) -- zipping the
+            # (shorter, differently-starting) trainable_variables list
+            # against the full anchor list silently misaligned them and
+            # crashed with a shape mismatch the first time this combination
+            # was actually exercised (L2-SP + a frozen-layer technique).
+            if self.anchor_g_weights is not None:
+                l2sp_terms = []
+                for layer, anchor_weights in zip(self.g_net.layers, self.anchor_g_weights):
+                    if not anchor_weights:
+                        continue
+                    for w, a in zip(layer.weights, anchor_weights):
+                        if w.trainable:
+                            l2sp_terms.append(tf.reduce_sum(tf.square(w - a)))
+                if l2sp_terms:
+                    g_loss = g_loss + self.l2sp_lambda * tf.add_n(l2sp_terms)
         self.g_opt.apply_gradients(
             zip(tape.gradient(g_loss, self.g_net.trainable_variables), self.g_net.trainable_variables))
-        
+
         return c_loss, g_loss
 
     def train(self, hist_prices):
