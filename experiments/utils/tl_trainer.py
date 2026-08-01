@@ -98,9 +98,58 @@ class TLTrainer:
         
         print(f"\n✓ Source pretraining complete!")
         print(f"  Artifacts saved to: {artifact_dir}\n")
-        
+
         return artifact_dir
-    
+
+    def pretrain_source_basket(self, source_data_list, artifact_dir, run_name, n_iterations=15000):
+        """
+        Pretrain WGAN on a POOLED BASKET of source domain data (Expansion 3:
+        multi-stock pretrained source). Mirrors pretrain_source() exactly,
+        except training on multiple tickers' pooled sliding windows
+        (WGANSimulator.train_multi_source()) instead of one series.
+
+        Args:
+            source_data_list: List of price data arrays, one per basket ticker
+            artifact_dir: Directory to save artifacts
+            run_name: Name for this pretraining run
+            n_iterations: Number of training iterations
+
+        Returns:
+            Path to saved artifacts directory
+        """
+        print(f"\n{'='*60}")
+        print(f"BASKET SOURCE PRETRAINING: {run_name}")
+        print(f"{'='*60}")
+        print(f"Basket size: {len(source_data_list)} tickers")
+        print(f"Data points per ticker: {[len(d) for d in source_data_list]}")
+        print(f"Iterations: {n_iterations}")
+        print(f"Artifact dir: {artifact_dir}")
+        print(f"\nActive Config:")
+        print(f"  WGAN_WINDOW_SIZE: {cfg.WGAN_WINDOW_SIZE}")
+        print(f"  HORIZON: {cfg.HORIZON}")
+        print(f"  WGAN_BATCH_SIZE: {cfg.WGAN_BATCH_SIZE}")
+        print(f"  WGAN_N_ITERATIONS: {n_iterations}")
+        print(f"  WGAN_GENERATOR_LR: {cfg.WGAN_GENERATOR_LR}")
+        print(f"  WGAN_CRITIC_LR: {cfg.WGAN_CRITIC_LR}\n")
+
+        self.simulator = WGANSimulator(
+            rng=self.rng,
+            artifact_dir=artifact_dir,
+            run_name=run_name
+        )
+
+        original_iters = cfg.WGAN_N_ITERATIONS
+        cfg.WGAN_N_ITERATIONS = n_iterations
+
+        self.simulator.train_multi_source(source_data_list)
+
+        cfg.WGAN_N_ITERATIONS = original_iters
+
+        print(f"\n✓ Basket source pretraining complete!")
+        print(f"  Artifacts saved to: {artifact_dir}\n")
+
+        return artifact_dir
+
     def finetune_target(self, source_artifact_dir, source_run_name,
                        target_data, artifact_dir, run_name, n_iterations=7500,
                        anchor_g_weights=None, l2sp_lambda=0.0):

@@ -528,9 +528,22 @@ class WGANSimulator(BaseMarketSimulator):
 
         return c_loss, g_loss
 
+    def _build_windows(self, hist_prices):
+        """Build sliding-window (x, y) training pairs from one price series:
+        each sample is [history_window] -> [future_horizon] of log-returns.
+        Extracted from train() so train_multi_source() (Expansion 3) can
+        reuse it per-ticker before pooling -- pure extraction, no behavior
+        change to train()."""
+        log_returns = np.diff(np.log(hist_prices))
+        x, y = [], []
+        for i in range(cfg.WGAN_WINDOW_SIZE, len(log_returns) - cfg.HORIZON + 1):
+            x.append(log_returns[i - cfg.WGAN_WINDOW_SIZE:i])
+            y.append(log_returns[i:i + cfg.HORIZON])
+        return np.array(x), np.array(y)
+
     def train(self, hist_prices):
         """Trains the WGAN-GP on historical prices and saves artifacts if configured.
-        
+
         Training artifacts include:
         - Generator and Critic weights (saved as .h5 files)
         - Scalers for input/output normalization (saved as .joblib files)
@@ -538,16 +551,34 @@ class WGANSimulator(BaseMarketSimulator):
         - Loss plots (saved as .png images)
         """
         print("    [SIM] Training WGAN-GP simulator...")
-        log_returns = np.diff(np.log(hist_prices))
+        x, y = self._build_windows(hist_prices)
+        self._fit_and_train(x, y)
 
-        # Create sliding window sequences for training
-        # Each sample: [history_window] -> [future_horizon]
-        x, y = [], []
-        for i in range(cfg.WGAN_WINDOW_SIZE, len(log_returns) - cfg.HORIZON + 1):
-            x.append(log_returns[i - cfg.WGAN_WINDOW_SIZE:i])
-            y.append(log_returns[i:i + cfg.HORIZON])
-        x, y = np.array(x), np.array(y)
+    def train_multi_source(self, hist_prices_list):
+        """Trains on a POOLED basket of price series (Expansion 3: multi-stock
+        pretrained source). Builds sliding windows from EACH series in
+        hist_prices_list via _build_windows(), concatenates them into one
+        pooled (x, y) set, fits scaler_x/scaler_y ONCE on the pooled data
+        (not per-ticker), then continues with the identical training
+        loop/artifact-saving as train(). Naive pooling -- no per-ticker
+        conditioning input, generator/critic architecture unchanged --
+        matching how multi-instrument foundation models like Kronos are
+        pretrained on a blend of instruments."""
+        print(f"    [SIM] Training WGAN-GP simulator on pooled basket of {len(hist_prices_list)} tickers...")
+        xs, ys = [], []
+        for hist_prices in hist_prices_list:
+            x, y = self._build_windows(hist_prices)
+            xs.append(x)
+            ys.append(y)
+        x = np.concatenate(xs, axis=0)
+        y = np.concatenate(ys, axis=0)
+        self._fit_and_train(x, y)
 
+    def _fit_and_train(self, x, y):
+        """Shared by train() and train_multi_source(): fit scalers on
+        (x, y), build the dataset, run the training loop, save artifacts.
+        Identical to what train() always did, just factored out so the
+        pooled-basket path doesn't duplicate it."""
         # Scale data for better neural network performance
         x_norm = self.scaler_x.fit_transform(x)
         y_norm = self.scaler_y.fit_transform(y)
